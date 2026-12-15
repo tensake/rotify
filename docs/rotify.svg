@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="80" height="80">
+  <title>Rotify</title>
+  <path fill="#8679f6" d="M2 11Q2 2 11 2h10q9 0 9 9v8q0 9-9 9h-9L4 31l.5-6Q2 23 2 19Z"/>
+  <path d="M10 22V10h7a4 4 0 1 1 0 8h-2l5 5" stroke="#fff" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+</svg>

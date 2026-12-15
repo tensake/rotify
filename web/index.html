@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rotify</title>
+  <link rel="stylesheet" href="/ui.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='10' fill='%238b80fa'/%3E%3Cpath d='M9 24V9h8a5 5 0 0 1 0 10h-2l6 6' fill='none' stroke='white' stroke-width='4'/%3E%3C/svg%3E">
+  <script type="module" src="/ui.js"></script>
+</head>
+<body class="locked">
+  <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+    <symbol id="hash" viewBox="0 0 24 24"><path d="M10 3 6 21M18 3l-4 18M4 9h17M3 15h17"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+    <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V3H5a2 2 0 0 0-2 2v10h2"/></symbol>
+    <symbol id="inbox" viewBox="0 0 24 24"><path d="M3 13 7 5h10l4 8v6H3zM3 13h5l2 3h4l2-3h5"/></symbol>
+    <symbol id="gear" viewBox="0 0 24 24"><path d="m10 2-.7 2.6-2 .9-2.4-1.1-2.1 3.7 2 1.9v4l-2 1.9 2.1 3.7 2.4-1.1 2 .9L10 22h4l.7-2.6 2-.9 2.4 1.1 2.1-3.7-2-1.9v-4l2-1.9-2.1-3.7-2.4 1.1-2-.9L14 2z"/><circle cx="12" cy="12" r="3.3"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="m3 12 6 6 12-12"/></symbol>
+    <symbol id="restore" viewBox="0 0 24 24"><path d="M3 5v6h6M3 11a9 9 0 1 1 2 7"/></symbol>
+    <symbol id="bin" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 13q0 2 2 2h8q2 0 2-2l1-13M10 10v7m4-7v7"/></symbol>
+    <symbol id="folder" viewBox="0 0 24 24"><path d="M2 6q0-2 2-2h6l3 3h7q2 0 2 2v9q0 2-2 2H4q-2 0-2-2Z"/><path d="M12 10v7m-3.5-3.5h7"/></symbol>
+    <symbol id="camera" viewBox="0 0 24 24"><path d="M2 8h5l2-4h6l2 4h5v12H2Z"/><circle cx="12" cy="13" r="4"/></symbol>
+    <symbol id="bell" viewBox="0 0 24 24"><path d="M5 10a7 7 0 0 1 14 0q0 5 2 7H3q2-2 2-7M10 20q2 3 4 0"/></symbol>
+  </svg>
+  <section id="gate" aria-labelledby="authTitle">
+    <form id="login" method="post" action="/auth/local/login">
+      <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path fill="currentColor" d="M2 11Q2 2 11 2h10q9 0 9 9v8q0 9-9 9h-9L4 31l.5-6Q2 23 2 19Z"/><path d="M10 22V10h7a4 4 0 1 1 0 8h-2l5 5" stroke="#fff" stroke-width="3.8" fill="none" stroke-linejoin="round"/></svg>Rotify</div>
+      <h2 id="authTitle">Connecting…</h2>
+      <p id="authHint"></p>
+      <div id="credentials" hidden>
+        <label for="username">Username</label>
+        <input id="username" name="username" autocomplete="username" spellcheck="false" autocapitalize="none" autocorrect="off" required maxlength="80">
+        <label for="password">Password</label>
+        <div class="secret"><input type="password" id="password" name="password" autocomplete="current-password" required><button id="reveal" type="button">Show</button></div>
+        <button id="signIn" type="submit" class="primary">Sign in</button>
+      </div>
+      <p id="loginError" role="alert"></p>
+    </form>
+  </section>
+  <aside id="sidebar">
+    <div class="brand">
+      <button id="home" aria-label="Rotify home" title="All messages">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><path fill="currentColor" d="M2 11Q2 2 11 2h10q9 0 9 9v8q0 9-9 9h-9L4 31l.5-6Q2 23 2 19Z"/><path d="M10 22V10h7a4 4 0 1 1 0 8h-2l5 5" stroke="#fff" stroke-width="3.8" fill="none" stroke-linejoin="round"/></svg>
+      Rotify</button>
+      <button id="closeNav" class="mobile icon" aria-label="Close sidebar"><svg><use href="#close"/></svg></button>
+    </div>
+    <nav aria-label="Applications">
+      <button id="all"><svg><use href="#inbox"/></svg>All messages</button>
+      <button id="trash"><svg><use href="#bin"/></svg>Trash</button>
+      <div class="heading" data-group="0"><span>Channels</span>
+        <button id="newGroup" class="icon" title="Create group" aria-label="Create group"><svg><use href="#folder"/></svg></button>
+        <button id="new" class="icon" title="Create channel" aria-label="Create channel"><svg><use href="#plus"/></svg></button>
+      </div>
+      <div id="channels"></div>
+    </nav>
+    <div id="alertCard" hidden>
+      <strong><svg><use href="#bell"/></svg>Notifications are off</strong>
+      <p id="alertHint"></p>
+      <button id="enableAlerts" class="primary">Enable notifications</button>
+    </div>
+    <div class="profile"><span class="avatar" id="me">A</span><div><strong id="account">admin</strong><small id="connection" role="status">Connecting…</small></div>
+      <button id="preferences" class="icon" title="User settings" aria-label="User settings"><svg><use href="#gear"/></svg></button>
+    </div>
+  </aside>
+  <main>
+    <header>
+      <button id="menu" class="mobile icon" aria-label="Open sidebar" aria-controls="sidebar" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
+      <svg><use id="headIcon" href="#hash"/></svg><h1 id="title">Rotify</h1><span id="description"></span>
+      <label class="search"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input id="search" type="search" placeholder="Search" aria-label="Search messages"></label>
+      <button id="settings" class="icon" title="Channel settings" aria-label="Channel settings"><svg><use href="#gear"/></svg></button>
+      <button id="restoreAll" title="Restore all messages" hidden><svg><use href="#restore"/></svg>Restore all</button>
+    </header>
+    <section id="feed" tabindex="0" aria-label="Message history">
+      <div id="stack">
+        <button id="older" hidden>Load older messages</button>
+        <section id="welcome" hidden>
+          <div class="big"><svg><use id="startIcon" href="#hash"/></svg></div>
+          <h2 id="greeting"></h2>
+          <p id="intro"></p>
+          <div id="example">
+            <div class="snippet"><code id="command"></code><button id="copyCommand" class="icon" title="Copy curl command" aria-label="Copy curl command"><svg><use href="#copy"/></svg></button></div>
+          </div>
+          <button id="first" class="primary" hidden>Create channel</button>
+        </section>
+        <div id="messages" role="log" aria-label="Notifications"></div>
+      </div>
+    </section>
+    <button id="jump" hidden>Jump to latest ↓</button>
+    <div id="composerDock" inert>
+    <form id="composer" method="post" action="/message" aria-label="Send a message">
+      <div id="previews" hidden></div>
+      <input id="images" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
+      <button id="attach" class="icon" type="button" aria-label="Attach images" title="Attach images"><svg viewBox="0 0 24 24"><path d="M20 11 11 20A6 6 0 0 1 3 12L13 2A4 4 0 0 1 19 8L9 18A2 2 0 0 1 6 15L15 6"/></svg></button>
+      <textarea id="text" aria-label="Message" name="message" rows="1" maxlength="16000" placeholder="Message"></textarea>
+      <button id="rich" class="icon" type="button" aria-label="Message options" title="Title, fields and buttons"><svg viewBox="0 0 24 24"><path d="M3 6h6m4 0h8M3 12h11m4 0h3M3 18h3m4 0h11"/><circle cx="11" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></svg></button>
+      <button type="submit" class="primary icon" title="Send message" aria-label="Send message"><svg viewBox="0 0 24 24"><path d="m3 3 19 9-19 9 3-9zm3 9h15"/></svg></button>
+    </form>
+    </div>
+    <div id="notice" role="status"></div>
+  </main>
+  <dialog id="viewer" aria-label="Image preview">
+    <button type="button" class="icon" aria-label="Close image"><svg><use href="#close"/></svg></button>
+    <img alt="">
+  </dialog>
+  <dialog id="options" aria-labelledby="optionsTitle">
+    <form id="customize">
+      <div class="row"><h2 id="optionsTitle">Message options</h2><button type="button" class="icon" aria-label="Close" data-close><svg><use href="#close"/></svg></button></div>
+      <label>Title<input id="subject" maxlength="256" placeholder="Optional"></label>
+      <label>Priority<input id="priority" type="number" placeholder="Channel default"></label>
+      <div class="row"><strong>Fields</strong><button type="button" id="addField">+ Add field</button></div>
+      <div id="fields"></div>
+      <div class="row"><strong>Response buttons</strong><button type="button" id="addButton">+ Add button</button></div>
+      <div id="buttons"></div>
+      <label>Send response to<select id="hook"><option value="">Save in Rotify</option></select></label>
+      <p id="hookHint">Set ROTIFY_WEBHOOKS on the server to add webhook destinations.</p>
+      <div class="row footer"><button type="button" id="resetOptions">Clear options</button><button class="primary">Apply</button></div>
+    </form>
+  </dialog>
+  <dialog id="preferencesPage" class="settings" aria-label="User settings">
+    <div class="settingsNav">
+      <div class="heading">User settings</div>
+      <button data-panel="profilePage"><svg viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>Profile</button>
+      <button data-panel="devicesPage"><svg viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></svg>Devices</button>
+      <button data-panel="securityPage"><svg viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>Security</button>
+      <button id="logout" class="danger">Log out</button>
+    </div>
+    <div class="settingsBody">
+      <button class="icon closePage" aria-label="Close settings" data-close><svg><use href="#close"/></svg></button>
+      <section id="profilePage">
+        <h2>My profile</h2>
+        <div class="profileCard">
+          <div class="banner"></div>
+          <button type="button" id="changeAvatar" aria-label="Change avatar" title="Change avatar">
+            <span id="profileAvatar" class="avatar"></span><span class="shade"><svg><use href="#camera"/></svg></span>
+          </button>
+          <div class="identity"><strong id="previewName"></strong><small id="handle"></small></div>
+          <input id="avatarFile" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+          <button type="button" id="removeAvatar">Remove avatar</button>
+        </div>
+        <form id="profileForm">
+          <label>Display name<input id="displayName" name="displayName" required maxlength="80" autocomplete="nickname"></label>
+          <button class="primary">Save changes</button>
+        </form>
+        <div class="notificationSetting" id="alerts" hidden>
+          <h3>Desktop notifications</h3>
+          <p>Show new messages when this tab is in the background.</p>
+          <button type="button" id="notifyToggle"></button>
+        </div>
+      </section>
+      <section id="devicesPage" hidden>
+        <h2>Devices</h2>
+        <h3>Browser sessions</h3>
+        <div id="sessions"></div>
+        <h3>Client tokens</h3>
+        <p>Create a token for a Gotify receiver.</p>
+        <form id="newClient" class="row footer"><input id="device" placeholder="Device name" aria-label="Device name" required maxlength="80"><button class="primary">Create</button></form>
+        <div id="tokens"></div>
+        <h3>iGotify</h3>
+        <p>Choose External Instance on your iPhone. Use your Rotify address for Gotify and this URL for the Assistant:</p>
+        <div class="snippet"><code id="assistantUrl"></code><button class="icon" id="copyAssistant" aria-label="Copy Assistant URL"><svg><use href="#copy"/></svg></button></div>
+        <p id="phoneHint" hidden>Open Rotify at an HTTPS address your phone can reach before pairing.</p>
+        <details id="pairing">
+          <summary>Pair a Local Instance manually</summary>
+          <form id="pairPhone">
+            <p>Sign in on your iPhone first. Select its client and paste the SecNtfy token shown by iGotify.</p>
+            <label>iGotify client<select id="phoneClient" required></select></label>
+            <label>SecNtfy token<input id="phoneKey" type="password" autocomplete="off" placeholder="NTFY-DEVICE-…" minlength="60" maxlength="512" required></label>
+            <button class="primary">Pair iPhone</button>
+          </form>
+        </details>
+      </section>
+      <section id="securityPage" hidden>
+        <h2>Security</h2>
+        <h3>Change password</h3>
+        <p>Changing your password signs out other browsers and revokes your client tokens.</p>
+        <form id="changePassword" method="post" action="/current/user/password">
+          <input id="passwordUser" autocomplete="username" name="username" hidden>
+          <label>Current password<input type="password" required name="current" autocomplete="current-password"></label>
+          <label>New password<input type="password" required minlength="12" name="pass" autocomplete="new-password" placeholder="At least 12 characters"></label>
+          <button class="primary">Update password</button>
+        </form>
+      </section>
+      <p role="status" id="settingsStatus"></p>
+    </div>
+  </dialog>
+  <section id="channelPage" class="settings" aria-label="Channel settings" hidden>
+    <div class="settingsNav">
+      <div class="heading"><span id="channelLabel" class="ellipsis"></span></div>
+      <button data-panel="overview"><svg><use href="#gear"/></svg>Overview</button>
+      <button data-panel="integration"><svg><use href="#copy"/></svg>Integration</button>
+      <button id="delete" class="danger">Delete channel</button>
+    </div>
+    <div class="settingsBody">
+      <button class="icon closePage" id="closeChannel" aria-label="Close channel settings" title="Close (Esc)"><svg><use href="#close"/></svg></button>
+      <section id="overview">
+        <h2 id="channelTitle"></h2>
+        <form id="details" method="post" action="/application">
+          <label>Channel name<input name="name" required maxlength="80" placeholder="backups" autocomplete="off"></label>
+          <label>Description<textarea name="description" rows="3" maxlength="250" placeholder="What is this channel for?"></textarea></label>
+          <label>Group<select name="groupId" id="category"></select></label>
+          <label>Default priority<input name="defaultPriority" type="number" value="0" required></label>
+          <label>Channel icon<input type="file" id="file" accept="image/png,image/jpeg,image/webp,image/gif"></label>
+          <div class="row"><button type="button" id="clearImage">Remove icon</button><button type="submit" class="primary" id="save"></button></div>
+        </form>
+      </section>
+      <section id="integration" hidden>
+        <h2>Integration</h2>
+        <p>Anyone with this token can send messages to this channel.</p>
+        <label>Application token<input id="token" readonly spellcheck="false"></label>
+        <div class="row"><button id="copyToken" class="primary">Copy token</button><button id="exampleCopy">Copy curl command</button></div>
+        <h3>Reset application token</h3>
+        <p>Resetting immediately disables the old token. Update your senders with the new one.</p>
+        <button class="danger" id="rotate">Reset token</button>
+        <h3>Read-only listener</h3>
+        <p>Receive this channel’s messages and attachments without permission to send, dismiss or respond.</p>
+        <div id="listenerDetails" hidden>
+          <label>Listener token<input id="listenerToken" readonly spellcheck="false"></label>
+          <p>Connect to <code id="streamUrl"></code> with the token in the X-Gotify-Key header.</p>
+          <div class="row footer"><button id="copyListener" class="primary">Copy token</button><button id="copyStream">Copy WebSocket URL</button></div>
+        </div>
+        <div class="row footer"><button id="setListener">Create listener token</button><button id="revokeListener" class="danger" hidden>Revoke listener</button></div>
+      </section>
+      <p id="channelStatus" role="status"></p>
+    </div>
+  </section>
+  <dialog id="groupDialog" aria-labelledby="groupTitle">
+    <form id="groupForm">
+      <h2 id="groupTitle"></h2>
+      <label>Group name<input id="groupName" required maxlength="64" autocomplete="off" placeholder="Infrastructure"></label>
+      <div id="groupProblem" role="alert"></div>
+      <div class="row footer"><button type="button" id="removeGroup" class="danger">Delete group</button><button type="button" data-close>Cancel</button><button class="primary">Save</button></div>
+    </form>
+  </dialog>
+  <dialog id="confirmation" aria-labelledby="question">
+    <form method="dialog">
+      <h2 id="question"></h2><p id="consequence"></p>
+      <div class="row footer"><button value="cancel" autofocus>Cancel</button><button value="yes" id="accept" class="primary"></button></div>
+    </form>
+  </dialog>
+  <dialog id="manualCopy" aria-labelledby="copyTitle">
+    <h2 id="copyTitle">Copy to clipboard</h2>
+    <label>Copy the selected text<textarea id="copyValue" rows="5" readonly></textarea></label>
+    <button class="primary" data-close>Done</button>
+  </dialog>
+</body>
+</html>

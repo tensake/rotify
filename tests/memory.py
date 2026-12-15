@@ -1,0 +1,59 @@
+"""Linux release measurements. Each run starts from a fresh database."""
+from pathlib import Path
+from statistics import median
+import tempfile
+from rich import png, receiver, upload
+from smoke import ROOT, receive, server, websocket
+
+
+def sample(pid):
+    proc = Path("/proc") / str(pid)
+    values = {}
+    for name in ("smaps_rollup", "status"):
+        for line in (proc / name).read_text().splitlines():
+            key, _, value = line.partition(":")
+            if key in ("Rss", "Pss", "Anonymous", "VmHWM"):
+                values[key] = int(value.split()[0]) / 1024
+    return values
+
+
+def run(folder, hooks):
+    with server(folder, ROTIFY_WEBHOOKS=hooks) as (host, call):
+        # Repeated hashes can retain more memory than a single setup hash.
+        for _ in range(2):
+            call("POST","/auth/local/login",{"username":"admin","password":"smoke test password"})
+            call.cookie = call.set_cookie.split(";")[0]
+        data = {"idle": sample(call.pid)}
+        for url in ("/", "/ui.js", "/ui.css", "/markdown.mjs", "/api/channels"):
+            call("GET", url)
+        sockets = [websocket(host,call.cookie) for _ in range(10)]
+        for i in range(1000):
+            m = call("POST", "/message", {"appid": 1, "message": "x"*512})
+            assert all(receive(s) == m for s in sockets)
+            if i % 50 == 0:
+                call("GET", "/api/history?appid=1&limit=50")
+        data["1000 text + 10 WS"] = sample(call.pid)
+        image = png(600)
+        for _ in range(10):
+            m = upload(call, [image])
+            assert all(receive(s) == m for s in sockets)
+            assert call("GET", m["extras"]["rotify::images"][0]) == image
+            result = call("POST", f"/api/messages/{m['id']}/respond", {"value": "yes"})
+            assert result["status"] == "delivered"
+        call("GET", "/api/history?appid=1&limit=50")
+        data["+ 10 images & hooks"] = sample(call.pid)
+        for s in sockets:
+            s.close()
+        return data
+
+
+if __name__ == "__main__":
+    print("Binary bytes:", (ROOT / "target/release/rotify").stat().st_size)
+    runs = []
+    with receiver() as (hooks, events):
+        for _ in range(3):
+            with tempfile.TemporaryDirectory() as wd:
+                runs.append(run(wd, hooks))
+        assert len(events) == 30
+    for label, values in runs[0].items():
+        print(label, {k: round(median(r[label][k] for r in runs), 2) for k in values}, "MiB")
