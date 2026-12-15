@@ -100,7 +100,7 @@ async function api(path, method = 'GET', body, retry = true) {
 function sidebar(open) {
   $('sidebar').classList.toggle('open', open);
   $('menu').setAttribute('aria-expanded', String(open));
-  document.querySelector('main').inert = open || !$('channelPage').hidden;
+  $('workspace').inert = open || !$('channelPage').hidden;
   if (open) $('closeNav').focus();
   else if (matchMedia('(max-width:760px)').matches) $('menu').focus();
 }
@@ -830,7 +830,7 @@ function openChannel(app,groupId=0,push=true) {
     for (const field of ['name','description','defaultPriority']) form.elements[field].value = app[field];
     $('token').value = app.token;
   }
-  $('sidebar').inert = document.querySelector('main').inert = true;
+  $('sidebar').inert = $('workspace').inert = true;
   $('channelPage').hidden = false;
   panel('overview');
   (app ? $('closeChannel') : form.elements.name).focus();
@@ -838,7 +838,7 @@ function openChannel(app,groupId=0,push=true) {
 function closeChannel() {
   if ($('channelPage').hidden) return;
   $('channelPage').hidden = true;
-  $('sidebar').inert = document.querySelector('main').inert = false;
+  $('sidebar').inert = $('workspace').inert = false;
   $('token').value = '';
   listenerDetails();
   form.reset();
@@ -1272,6 +1272,8 @@ function showLogin(first) {
   $('signIn').textContent = first ? 'Create account' : 'Sign in';
   $('password').autocomplete = first?'new-password':'current-password';
   $('password').minLength = first?12:1;
+  finishStartup();
+  $('gate').hidden = false;
   $(first?'setupCode':'username').focus();
 }
 function signedOut() {
@@ -1279,18 +1281,25 @@ function signedOut() {
   clearTimeout(readTimer);
   clearTimeout(refreshTimer);
   stopSocket();
-  document.body.classList.add('locked');
+  document.body.classList.add('locked','starting');
   for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
   // Clear drafts, cached tokens and private UI state on a real sign-out.
   location.reload();
 }
-function activate(user) {
+function finishStartup() {
+  $('startupStatus').hidden = true;
+  document.body.classList.remove('starting');
+}
+async function activate(user, restoring = false) {
   updateAccount(user);
   alertState();
-  document.body.classList.remove('locked');
   $('login').reset();
+  if (restoring) await refresh().catch(report);
+  if (!account) return;
+  document.body.classList.remove('locked');
+  finishStartup();
   connect();
-  refresh().catch(report);
+  if (!restoring) refresh().catch(report);
 }
 $('reveal').onclick = () => {
   $('password').type = $('password').type === 'password' ? 'text' : 'password';
@@ -1309,7 +1318,7 @@ $('login').onsubmit = async e => {
   try {
     const data = {username:$('username').value.trim(),password:$('password').value,name};
     if (setup) data.setupCode = $('setupCode').value.trim();
-    activate(await api(setup?'/api/setup':'/auth/local/login','POST',data));
+    await activate(await api(setup?'/api/setup':'/auth/local/login','POST',data));
   } catch(e) {
     if (setup && e.status===403) {
       $('loginError').textContent = 'Check the setup code and use the local server address. Reload if setup is already complete.';
@@ -1320,14 +1329,23 @@ $('login').onsubmit = async e => {
 };
 async function boot() {
   clearTimeout(bootTimer);
+  const waiting = setTimeout(() => {
+    $('startupStatus').textContent = 'Connecting to Rotify…';
+    $('startupStatus').hidden = false;
+  },650);
   try {
-    const status = await api('/api/setup');
-    if (status.setup) return showLogin(true);
-    activate(await api('/current/user'));
-  } catch(e) {
-    if (e.status===401) return showLogin(false);
-    $('authTitle').textContent = 'Reconnecting…';
+    const user = await api('/current/user').catch(e => {
+      if (e.status === 401) return null;
+      throw e;
+    });
+    if (user) await activate(user,true);
+    else showLogin((await api('/api/setup')).setup);
+  } catch {
+    $('startupStatus').textContent = 'Reconnecting to Rotify…';
+    $('startupStatus').hidden = false;
     bootTimer = setTimeout(boot,2000);
+  } finally {
+    clearTimeout(waiting);
   }
 }
 boot();

@@ -8,7 +8,7 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='10' fill='%238b80fa'/%3E%3Cpath d='M9 24V9h8a5 5 0 0 1 0 10h-2l6 6' fill='none' stroke='white' stroke-width='4'/%3E%3C/svg%3E">
   <script type="module" src="/ui.js"></script>
 </head>
-<body class="locked">
+<body class="locked starting">
   <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
     <symbol id="hash" viewBox="0 0 24 24"><path d="M10 3 6 21M18 3l-4 18M4 9h17M3 15h17"/></symbol>
     <symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
@@ -23,10 +23,11 @@
     <symbol id="camera" viewBox="0 0 24 24"><path d="M2 8h5l2-4h6l2 4h5v12H2Z"/><circle cx="12" cy="13" r="4"/></symbol>
     <symbol id="bell" viewBox="0 0 24 24"><path d="M5 10a7 7 0 0 1 14 0q0 5 2 7H3q2-2 2-7M10 20q2 3 4 0"/></symbol>
   </svg>
-  <section id="gate" aria-labelledby="authTitle">
+  <p id="startupStatus" role="status" hidden></p>
+  <section id="gate" aria-labelledby="authTitle" hidden>
     <form id="login" method="post" action="/auth/local/login">
       <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path fill="currentColor" d="M2 11Q2 2 11 2h10q9 0 9 9v8q0 9-9 9h-9L4 31l.5-6Q2 23 2 19Z"/><path d="M10 22V10h7a4 4 0 1 1 0 8h-2l5 5" stroke="#fff" stroke-width="3.8" fill="none" stroke-linejoin="round"/></svg>Rotify</div>
-      <h2 id="authTitle">Connecting…</h2>
+      <h2 id="authTitle">Welcome back</h2>
       <p id="authHint"></p>
       <div id="credentials" hidden>
         <div id="setupField" hidden>
@@ -42,6 +43,7 @@
       <p id="loginError" role="alert"></p>
     </form>
   </section>
+  <div id="dashboard">
   <aside id="sidebar">
     <div class="brand">
       <button id="home" aria-label="Rotify home" title="All messages">
@@ -67,7 +69,7 @@
       <button id="preferences" class="icon" title="User settings" aria-label="User settings"><svg><use href="#gear"/></svg></button>
     </div>
   </aside>
-  <main>
+  <main id="workspace">
     <header>
       <button id="menu" class="mobile icon" aria-label="Open sidebar" aria-controls="sidebar" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
       <svg><use id="headIcon" href="#hash"/></svg><h1 id="title">Rotify</h1><span id="description"></span>
@@ -103,6 +105,7 @@
     </div>
     <div id="notice" role="status"></div>
   </main>
+  </div>
   <dialog id="viewer" aria-label="Image preview">
     <button type="button" class="icon" aria-label="Close image"><svg><use href="#close"/></svg></button>
     <img alt="">

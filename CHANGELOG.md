@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.2
+
+- Keep the sign-in card hidden during a signed-in reload and reveal the inbox
+  after its messages load.
+- Keep the sidebar and inbox at full height when a browser extension inserts
+  a prompt, including Bitwarden's save-login prompt.
+
 ## 0.6.1
 
 - Require a private one-time code for local owner setup. Public configurations

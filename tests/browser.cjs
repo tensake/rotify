@@ -42,6 +42,32 @@ async function reopen() {
   await page.goto(base);
   return page;
 }
+async function checkDashboardHeight(page) {
+  const sizes = await page.evaluate(() => {
+    // Password managers can append a notification host directly to the page.
+    const prompt = document.createElement('div');
+    prompt.style.height = '320px';
+    const measure = () => {
+      const bounds = document.querySelector('main').getBoundingClientRect();
+      const sidebar = document.querySelector('#sidebar').getBoundingClientRect();
+      return {
+        top:bounds.top, bottom:bounds.bottom, viewport:window.innerHeight,
+        sidebarBottom:sidebar.height ? sidebar.bottom : bounds.bottom
+      };
+    };
+    document.body.append(prompt);
+    const after = measure();
+    document.body.prepend(prompt);
+    const before = measure();
+    prompt.remove();
+    return [after,before];
+  });
+  for (const {top,bottom,viewport,sidebarBottom} of sizes) {
+    assert.equal(top,0);
+    assert.equal(bottom,viewport,'An injected prompt must not shrink the inbox');
+    assert.equal(sidebarBottom,viewport);
+  }
+}
 async function test() {
   hook.listen(0,'127.0.0.1');
   await once(hook,'listening');
@@ -64,6 +90,36 @@ async function test() {
   }
   await send('startup');
   await page.waitForSelector('article:has-text("startup")');
+  // Hold each phase of a reload so an accidental sign-in screen or empty
+  // inbox would be visible long enough for the browser to paint it.
+  let releaseProfile, releaseHistory;
+  const profileReady = new Promise(resolve => {releaseProfile = resolve;});
+  const historyReady = new Promise(resolve => {releaseHistory = resolve;});
+  await page.route('**/current/user',async route => {
+    await profileReady;
+    await route.continue();
+  },{times:1});
+  const startupHistory = url => url.pathname === '/api/history' && url.searchParams.has('appid');
+  await page.route(startupHistory,async route => {
+    await historyReady;
+    await route.continue();
+  },{times:1});
+  const profileRequested = page.waitForRequest('**/current/user');
+  await page.reload();
+  await profileRequested;
+  assert.equal(await page.locator('#gate').isVisible(),false);
+  assert.equal(await page.locator('main').isVisible(),false);
+  await page.waitForSelector('#startupStatus:has-text("Connecting to Rotify")');
+  const historyRequested = page.waitForRequest(request => startupHistory(new URL(request.url())));
+  releaseProfile();
+  await historyRequested;
+  assert.equal(await page.locator('#gate').isVisible(),false);
+  assert.equal(await page.locator('main').isVisible(),false);
+  releaseHistory();
+  await page.waitForSelector('article:has-text("startup")');
+  await connected();
+  assert.equal(await page.locator('#startupStatus').isVisible(),false);
+  await checkDashboardHeight(page);
   await page.waitForSelector('#alertCard');
   // Chromium headless shell denies OS notification requests unconditionally.
   await page.evaluate(() => {
@@ -216,6 +272,7 @@ async function test() {
   await (await file).setFiles({name:'avatar.png',mimeType:'image/png',buffer:image});
   await page.waitForSelector('#settingsStatus:has-text("updated")');
   await page.setViewportSize({width:375,height:690});
+  await checkDashboardHeight(page);
   const {DatabaseSync} = require('node:sqlite');
   const db = new DatabaseSync(path.join(folder,'test.db'));
   db.exec('UPDATE clients SET elevated=0');
