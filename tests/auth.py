@@ -14,12 +14,18 @@ def test(folder):
             call("GET", path, status=401)
         call("POST","/message",{"appid":1,"message":"denied"},401)
         assert call("GET", "/api/setup")["setup"]
-        call("POST","/api/setup", dict(account, password="short"),400)
-        owner = call("POST","/api/setup",account)
-        assert owner["admin"] and owner["name"] == "tester"
-        assert all(k in call.set_cookie for k in ["HttpOnly","SameSite=Strict","Max-Age=15552000"])
-        first = call.set_cookie.split(";")[0]
+        code_file, = Path(folder).glob(".rotify-setup-*")
+        assert not code_file.stat().st_mode & 0o077
+        setup = dict(account, setupCode=code_file.read_text().strip())
         call("POST","/api/setup",account,403)
+        call("POST","/api/setup",dict(account,setupCode="incorrect"),403)
+        call("POST","/api/setup",dict(setup,password="short"),400)
+        owner = call("POST","/api/setup",setup)
+        assert not code_file.exists()
+        assert owner["admin"] and owner["name"] == "tester"
+        assert all(k in call.set_cookie for k in ["Secure","HttpOnly","SameSite=Strict","Max-Age=15552000"])
+        first = call.set_cookie.split(";")[0]
+        call("POST","/api/setup",setup,403)
         call("POST","/auth/local/login",dict(account,password="bad"),401)
         basic = "Basic " + base64.b64encode(b"tester:example-password-123").decode()
         call("POST","/auth/local/login","name=phone",Authorization=basic,
@@ -36,15 +42,15 @@ def test(folder):
         assert call("GET",user["avatar"]) == png
         assert all("token" not in c for c in call("GET","/client"))
         app = call("GET","/application")[0]
-        call("GET","/message?token="+app["token"],status=403)
+        call("GET","/message",status=403,Authorization="Bearer "+app["token"])
         device = call("POST","/client",{"name":"device"})
         token = device["token"]
-        with websocket(host, "", "/stream?token="+token) as ws:
+        with websocket(host, "", authorization="Bearer "+token) as ws:
             m = call("POST","/message",{"appid":99,"message":"OK"},Cookie="",**{"X-Gotify-Key":app["token"]})
             assert receive(ws) == m and m["appid"] == app["id"]
             call("DELETE",f"/client/{device['id']}")
             assert not ws.recv(1)
-        call("GET","/current/user?token="+token,status=401)
+        call("GET","/current/user",status=401,Authorization="Bearer "+token)
         call("POST","/user",{"name":"friend","pass":"friend-test-password","admin":False})
         call("POST","/auth/local/login",{"username":"friend","password":"friend-test-password"})
         friend = call.set_cookie.split(";")[0]

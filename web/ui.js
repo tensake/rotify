@@ -48,7 +48,37 @@ function confirmAction(title,message,label) {
   dialog.showModal();
   return new Promise(resolve => dialog.onclose = () => resolve(dialog.returnValue === 'yes'));
 }
-async function api(path, method = 'GET', body) {
+let confirmationPending;
+function confirmPassword() {
+  if (confirmationPending) return confirmationPending;
+  const dialog = $('reauth'), form = $('confirmPassword');
+  $('reauthUser').value = account.name;
+  $('reauthError').textContent = '';
+  dialog.returnValue = '';
+  $('reauthCancel').onclick = () => dialog.close();
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const submit = form.querySelector('.primary');
+    submit.disabled = true;
+    try {
+      await api('/auth/reauth','POST',{password:$('reauthPass').value});
+      if (dialog.open) dialog.close('confirmed');
+    } catch(e) {
+      $('reauthError').textContent = e.message;
+      $('reauthPass').select();
+    } finally { submit.disabled = false; }
+  };
+  dialog.showModal();
+  confirmationPending = new Promise(resolve => {
+    dialog.onclose = () => {
+      form.reset();
+      confirmationPending = null;
+      resolve(dialog.returnValue === 'confirmed');
+    };
+  });
+  return confirmationPending;
+}
+async function api(path, method = 'GET', body, retry = true) {
   const file = body instanceof FormData;
   const response = await fetch(path, {
     method,
@@ -61,6 +91,8 @@ async function api(path, method = 'GET', body) {
     if (response.status === 401 && account) signedOut();
     let reason = data;
     try { reason = JSON.parse(data).errorDescription; } catch {}
+    if (retry && response.status === 403 && reason === 'Confirm your password' &&
+        await confirmPassword()) return api(path,method,body,false);
     throw Object.assign(new Error(reason || response.statusText),{status:response.status});
   }
   return data ? JSON.parse(data) : null;
@@ -924,7 +956,7 @@ async function updateListener(remove) {
 $('setListener').onclick = () => updateListener(false);
 $('revokeListener').onclick = () => updateListener(true);
 $('copyListener').onclick = e => copy($('listenerToken').value,e.currentTarget);
-$('copyStream').onclick = e => copy(`${streamUrl.href}?token=${encodeURIComponent($('listenerToken').value)}`,e.currentTarget);
+$('copyStream').onclick = e => copy(streamUrl.href,e.currentTarget);
 async function copy(value, button) {
   try {
     await navigator.clipboard.writeText(value);
@@ -1233,12 +1265,14 @@ setInterval(() => { if (account) api('/current/user').catch(report); },6*3600000
 function showLogin(first) {
   setup = first;
   $('authTitle').textContent = first ? 'Set up Rotify' : 'Welcome back';
-  $('authHint').textContent = first ? 'Create the owner account. Use at least 12 characters for your password.' : 'Sign in to your notifications.';
+  $('authHint').textContent = first ? 'Enter the code from the file shown in the server terminal. Choose a password with at least 12 characters.' : 'Sign in to your notifications.';
+  $('setupField').hidden = !first;
+  $('setupCode').required = first;
   $('credentials').hidden = false;
   $('signIn').textContent = first ? 'Create account' : 'Sign in';
   $('password').autocomplete = first?'new-password':'current-password';
   $('password').minLength = first?12:1;
-  $('username').focus();
+  $(first?'setupCode':'username').focus();
 }
 function signedOut() {
   account = null;
@@ -1274,9 +1308,13 @@ $('login').onsubmit = async e => {
   const name = /Firefox/.test(navigator.userAgent)?'Firefox':/Edg\//.test(navigator.userAgent)?'Edge':/Chrome/.test(navigator.userAgent)?'Chrome':/Safari/.test(navigator.userAgent)?'Safari':'Browser';
   try {
     const data = {username:$('username').value.trim(),password:$('password').value,name};
+    if (setup) data.setupCode = $('setupCode').value.trim();
     activate(await api(setup?'/api/setup':'/auth/local/login','POST',data));
   } catch(e) {
-    if (setup && e.status===403) showLogin(false);
+    if (setup && e.status===403) {
+      $('loginError').textContent = 'Check the setup code and use the local server address. Reload if setup is already complete.';
+      return;
+    }
     $('loginError').textContent = e.status===401?'Incorrect username or password.':e.message;
   } finally { $('signIn').disabled = false; }
 };

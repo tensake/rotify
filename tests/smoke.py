@@ -15,9 +15,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @contextmanager
 def server(folder, login=True, **config):
+    env = {k:v for k,v in os.environ.items() if not k.startswith("ROTIFY_") and k != "SECNTFY_SERVER_URL"}
+    if login and "ROTIFY_PUBLIC_URL" in config:
+        config.setdefault("ROTIFY_ADMIN_PASSWORD", "smoke test password")
     proc = subprocess.Popen(
         [ROOT / "target/release/rotify"], cwd=folder, stdout=subprocess.PIPE,
-        env=dict(os.environ, ROTIFY_BIND="127.0.0.1:0", ROTIFY_DB="smoke.db", **config), text=True
+        env=dict(env, ROTIFY_BIND="127.0.0.1:0", ROTIFY_DB="smoke.db", **config), text=True
     )
     try:
         host = proc.stdout.readline().split()[1].removeprefix("http://")
@@ -45,7 +48,10 @@ def server(folder, login=True, **config):
         call.cookie = ""
         if login:
             endpoint = "/api/setup" if call("GET", "/api/setup")["setup"] else "/auth/local/login"
-            call("POST", endpoint, {"username": "admin", "password": "smoke test password"})
+            data = {"username": "admin", "password": "smoke test password"}
+            if endpoint == "/api/setup":
+                data["setupCode"] = next(Path(folder).glob(".rotify-setup-*")).read_text().strip()
+            call("POST", endpoint, data)
             call.cookie = call.set_cookie.split(";")[0]
         yield host, call
         conn.close()
@@ -61,11 +67,12 @@ def multipart(name, data, filename=""):
     return (field + "\r\n\r\n").encode() + data + b"\r\n--boundary--\r\n"
 
 
-def websocket(host, cookie, path="/stream"):
+def websocket(host, cookie, path="/stream", authorization=None):
     s = socket.create_connection(("127.0.0.1", int(host.split(":")[1])), timeout=4)
     key = base64.b64encode(os.urandom(16)).decode()
+    auth = f"Authorization: {authorization}\r\n" if authorization else ""
     s.sendall((f"GET {path} HTTP/1.1\r\nHost: {host}\r\nCookie: {cookie}\r\n"
-               f"Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\n"
+               f"{auth}Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\n"
                "Sec-WebSocket-Version: 13\r\n\r\n").encode())
     assert b"101 Switching" in s.recv(1024)
     return s
@@ -120,12 +127,12 @@ def test(folder):
         call("GET","/"+icon["image"],status=404)
         token = call("PUT",path+"/security",{"regenerateToken":True})["regenerateToken"]["token"]
         assert token != app["token"]
-        call("POST","/message?token="+app["token"],{"message":"stale"},status=401)
+        call("POST","/message",{"message":"stale"},status=401,Authorization="Bearer "+app["token"])
         with websocket(host, call.cookie) as ws:
             call("POST","/message",{"appid":1,"message":"unrelated"})
             assert receive(ws)["appid"] == 1
             data = {"appid":1,"message":"**test**","extras":{"demo::id":{"a":1}}}
-            first = call("POST","/message?token="+token,data)
+            first = call("POST","/message",data,Authorization="Bearer "+token)
             assert first["appid"] == aid and first["priority"] == 6
             assert first["extras"] == data["extras"] and receive(ws) == first
             second = call("POST","/message",urlencode({"message":"hello & hi","priority":0}),

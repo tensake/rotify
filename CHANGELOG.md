@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.6.1
+
+- Require a private one-time code for local owner setup. Public configurations
+  require an initialized owner or `ROTIFY_ADMIN_PASSWORD`.
+- Always set Secure on browser cookies. Schema 4 signs out browsers once on
+  upgrade. Back up your database first.
+- Limit failed password checks by username, close streams after password resets
+  and require recent password confirmation for device and user management.
+- Restrict client tokens and reject expired iGotify unregistration credentials.
+  Deleting a user rotates all shared application and listener keys.
+- Disable URL credentials by default. See the [upgrade and compatibility
+  notes](docs/guide.md#accounts-and-deployment) before updating older clients.
+
 ## 0.6.0 · Private prototype
 
 First packaged snapshot. The HTTP API targets Gotify 3.2.0; Rotify's own

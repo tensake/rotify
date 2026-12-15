@@ -13,6 +13,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::VecDeque,
+    io::Write,
     sync::Mutex,
     time::{Duration, Instant},
 };
@@ -28,7 +30,9 @@ const BUSY: Error = Error(
     "Please wait before trying again",
 );
 static HASHER: Semaphore = Semaphore::const_new(1);
-static FAILURES: Mutex<Vec<Instant>> = Mutex::new(Vec::new());
+// Bound memory even when failed attempts use a different name every time.
+static FAILURES: Mutex<VecDeque<([u8; 32], Instant)>> = Mutex::new(VecDeque::new());
+static SETUP: Mutex<Option<(String, tempfile::NamedTempFile)>> = Mutex::new(None);
 
 #[derive(Clone, Copy, Default)]
 pub struct Identity {
@@ -37,8 +41,9 @@ pub struct Identity {
     pub application: Option<i64>,
     pub listener: Option<Listener>,
     pub admin: bool,
-    pub basic: bool,
+    basic: bool,
     browser: bool,
+    version: i64,
     elevated: bool,
 }
 
@@ -48,6 +53,22 @@ pub struct Listener {
     pub appid: i64,
 }
 impl Identity {
+    pub fn interactive(self) -> bool {
+        self.browser || self.basic
+    }
+    // Check again on the SQLite worker before returning or issuing secrets.
+    // A logout, password reset or deletion can occur during request parsing.
+    pub fn require_current(self, c: &Connection) -> Result<()> {
+        let active: bool = c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM users u WHERE u.id=?1 AND u.auth_version=?3
+             AND (NOT ?4 OR u.admin)
+             AND (?2 IS NULL OR EXISTS(SELECT 1 FROM clients WHERE id=?2 AND owner=?1
+             AND (ttl=0 OR seen+ttl>unixepoch()))))",
+            params![self.uid, self.client, self.version, self.admin],
+            |r| r.get(0),
+        )?;
+        if active { Ok(()) } else { Err(DENIED) }
+    }
     pub fn channel_filter(self, requested: Option<i64>) -> Result<Option<i64>> {
         match self.listener {
             Some(listener) if requested.is_some_and(|id| id != listener.appid) => Err(FORBIDDEN),
@@ -91,20 +112,39 @@ pub async fn hash(pass: String) -> Result<String> {
 }
 
 async fn verify(db: &Db, name: String, pass: String) -> Result<Identity> {
+    let bucket: [u8; 32] = Sha256::digest(name.as_bytes()).into();
     {
         let mut failures = FAILURES.lock().unwrap();
-        failures.retain(|t| t.elapsed() < Duration::from_secs(60));
-        if failures.len() >= 12 {
+        while failures
+            .front()
+            .is_some_and(|(_, t)| t.elapsed() >= Duration::from_secs(60))
+        {
+            failures.pop_front();
+        }
+        if failures.iter().filter(|(key, _)| *key == bucket).count() >= 12 {
             return Err(BUSY);
         }
     }
-    let record=db.run(move|c|{
-        let sql="SELECT id,admin,password_hash FROM users WHERE name=? AND password_hash IS NOT NULL";
-        let row=c.query_row(sql,[name],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,bool>(1)?,r.get::<_,String>(2)?)));
-        Ok(row.optional()?)
-    }).await?;
+    let record = db
+        .run(move |c| {
+            let row = c.query_row(
+                "SELECT id,admin,password_hash,auth_version FROM users
+             WHERE name=? AND password_hash IS NOT NULL",
+                [name],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, bool>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, i64>(3)?,
+                    ))
+                },
+            );
+            Ok(row.optional()?)
+        })
+        .await?;
     let result = hash_job(move || {
-        if let Some((uid, admin, encoded)) = record {
+        if let Some((uid, admin, encoded, version)) = record {
             let stored = PasswordHash::new(&encoded).map_err(|_| INTERNAL)?;
             if Argon2::default()
                 .verify_password(pass.as_bytes(), &stored)
@@ -114,6 +154,7 @@ async fn verify(db: &Db, name: String, pass: String) -> Result<Identity> {
                     uid,
                     admin,
                     basic: true,
+                    version,
                     ..Default::default()
                 });
             }
@@ -126,7 +167,11 @@ async fn verify(db: &Db, name: String, pass: String) -> Result<Identity> {
     })
     .await;
     if matches!(result, Err(Error(StatusCode::UNAUTHORIZED, _))) {
-        FAILURES.lock().unwrap().push(Instant::now());
+        let mut failures = FAILURES.lock().unwrap();
+        if failures.len() >= 2048 {
+            failures.pop_front();
+        }
+        failures.push_back((bucket, Instant::now()));
     }
     result
 }
@@ -155,14 +200,29 @@ async fn needs_setup(db: &Db) -> Result<bool> {
     })
     .await
 }
-pub async fn initialize(db: &Db, local: bool) -> Result<()> {
+pub async fn initialize(db: &Db, file: &str, local: bool) -> Result<()> {
     if needs_setup(db).await? {
         if let Ok(pass) = std::env::var("ROTIFY_ADMIN_PASSWORD") {
             initialize_owner(db, "admin".into(), pass).await?;
-        } else if !local {
+        } else if !local || std::env::var_os("ROTIFY_PUBLIC_URL").is_some() {
             return Err(bad(
-                "Set ROTIFY_ADMIN_PASSWORD or complete setup on loopback before binding externally",
+                "Set ROTIFY_ADMIN_PASSWORD or complete setup locally before configuring public access",
             ));
+        } else {
+            // A reverse proxy can look local. Prove filesystem access without
+            // putting the secret into URLs, stdout or service logs.
+            let code = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(random::<24>()?);
+            let dir = std::path::Path::new(file)
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or_else(|| std::path::Path::new("."));
+            let mut secret = tempfile::Builder::new()
+                .prefix(".rotify-setup-")
+                .tempfile_in(dir)
+                .map_err(|_| bad("Cannot create private setup file beside database"))?;
+            writeln!(secret, "{code}").map_err(|_| INTERNAL)?;
+            eprintln!("Enter the one-time code from {}", secret.path().display());
+            *SETUP.lock().unwrap() = Some((code, secret));
         }
     }
     Ok(())
@@ -189,6 +249,8 @@ pub async fn setup_status(State(db): State<Db>) -> Result<Json<Value>> {
 }
 #[derive(Deserialize)]
 pub struct Login {
+    #[serde(rename = "setupCode")]
+    setup_code: Option<String>,
     username: String,
     password: String,
     name: Option<String>,
@@ -203,12 +265,18 @@ pub async fn setup(
         .and_then(|v| v.to_str().ok())
         .and_then(|s| s.parse::<axum::http::uri::Authority>().ok());
     if !host.is_some_and(|v| matches!(v.host(), "localhost" | "127.0.0.1" | "[::1]"))
+        || !SETUP
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|(code, _)| input.setup_code.as_ref() == Some(code))
         || !needs_setup(&db).await?
     {
         return Err(FORBIDDEN);
     }
     initialize_owner(&db, input.username, input.password).await?;
-    session(db, 1, input.name).await
+    SETUP.lock().unwrap().take();
+    session(db, 1, 0, input.name).await
 }
 #[derive(Deserialize)]
 struct Browser {
@@ -228,20 +296,15 @@ pub async fn login(State(db): State<Db>, req: Request) -> Result<Response> {
         (input.username, input.password, input.name)
     };
     let identity = verify(&db, username, password).await?;
-    session(db, identity.uid, device).await
+    session(db, identity.uid, identity.version, device).await
 }
 fn cookie(token: &str, ttl: i64) -> String {
-    let secure = if std::env::var("ROTIFY_PUBLIC_URL").is_ok_and(|s| s.starts_with("https://")) {
-        "; Secure"
-    } else {
-        ""
-    };
-    format!("{COOKIE}={token}; Path=/; Max-Age={ttl}; HttpOnly; SameSite=Strict{secure}")
+    format!("{COOKIE}={token}; Path=/; Max-Age={ttl}; HttpOnly; SameSite=Strict; Secure")
 }
 fn digest(token: &str) -> String {
     format!("S{:x}", Sha256::digest(token))
 }
-async fn session(db: Db, uid: i64, device: Option<String>) -> Result<Response> {
+async fn session(db: Db, uid: i64, version: i64, device: Option<String>) -> Result<Response> {
     let token = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(random::<32>()?);
     let key = digest(&token);
     let name = device
@@ -254,8 +317,10 @@ async fn session(db: Db, uid: i64, device: Option<String>) -> Result<Response> {
                 [],
             )?;
             let sql = "INSERT INTO clients(owner,name,token,ttl,seen,elevated)
-            VALUES(?,?,?,?,unixepoch(),unixepoch()+900)";
-            c.execute(sql, params![uid, name, key, TTL])?;
+            SELECT id,?,?,?,unixepoch(),unixepoch()+900 FROM users WHERE id=? AND auth_version=?";
+            if c.execute(sql, params![name, key, TTL, uid, version])? == 0 {
+                return Err(DENIED);
+            }
             profile(c, uid, Some(c.last_insert_rowid()))
         })
         .await?;
@@ -296,6 +361,18 @@ pub async fn current(
 struct Key {
     token: Option<String>,
 }
+pub fn allow_url_tokens() -> bool {
+    std::env::var("ROTIFY_ALLOW_URL_TOKENS").as_deref() == Ok("1")
+}
+pub fn token_header(h: &HeaderMap) -> Option<&str> {
+    if let Some(key) = h.get("x-gotify-key") {
+        return key.to_str().ok();
+    }
+    h.get(header::AUTHORIZATION)?
+        .to_str()
+        .ok()?
+        .strip_prefix("Bearer ")
+}
 async fn identify(
     db: &Db,
     h: &HeaderMap,
@@ -306,18 +383,20 @@ async fn identify(
         .map_err(|_| bad("Invalid token"))?
         .0
         .token;
-    let mut explicit = query.or_else(|| h.get("x-gotify-key")?.to_str().ok().map(str::to_owned));
-    let mut session_key = None;
-    if explicit.is_none()
-        && let Some(header) = h.get(header::AUTHORIZATION)
-    {
-        let value = header.to_str().map_err(|_| DENIED)?;
-        if value.starts_with("Basic ") {
-            let (name, pass) = credentials(h)?;
-            return Ok((verify(db, name, pass).await?, None));
-        }
-        explicit = Some(value.strip_prefix("Bearer ").ok_or(DENIED)?.to_owned());
+    if query.is_some() && !allow_url_tokens() {
+        return Err(bad("Send credentials in a header"));
     }
+    let explicit = if query.is_some() {
+        query
+    } else if let Some(key) = token_header(h) {
+        Some(key.to_owned())
+    } else if h.contains_key(header::AUTHORIZATION) || h.contains_key("x-gotify-key") {
+        let (name, pass) = credentials(h)?;
+        return Ok((verify(db, name, pass).await?, None));
+    } else {
+        None
+    };
+    let mut session_key = None;
     let key = match explicit {
         Some(key) if key.starts_with('L') => {
             if method != Method::GET {
@@ -392,7 +471,7 @@ async fn identify(
         .run(move |c| {
             let (identity, age, ttl) = c
                 .query_row(
-                    "SELECT u.id,u.admin,cl.id,unixepoch()-cl.seen,cl.ttl,cl.elevated>unixepoch()
+                    "SELECT u.id,u.admin,cl.id,unixepoch()-cl.seen,cl.ttl,cl.elevated>unixepoch(),u.auth_version
              FROM clients cl JOIN users u ON cl.owner=u.id
              WHERE cl.token=? AND (ttl=0 OR seen+ttl>unixepoch())",
                     [key],
@@ -404,6 +483,7 @@ async fn identify(
                                 client: Some(r.get(2)?),
                                 browser,
                                 elevated: r.get(5)?,
+                                version: r.get(6)?,
                                 ..Default::default()
                             },
                             r.get::<_, i64>(3)?,
@@ -450,7 +530,23 @@ pub async fn guard(State(db): State<Db>, mut req: Request, next: Next) -> Result
         return Ok(next.run(req).await);
     }
     let (who, renew) = identify(&db, req.headers(), req.uri(), req.method()).await?;
-    if (path == "/user" || path.starts_with("/user/")) && !(who.admin && (who.basic || who.browser))
+    let users = path == "/user" || path.starts_with("/user/");
+    let clients = path == "/client" || path.starts_with("/client/");
+    if users && !who.admin {
+        return Err(FORBIDDEN);
+    }
+    if users || clients {
+        if !who.interactive() {
+            return Err(FORBIDDEN);
+        }
+        if who.browser && !who.elevated {
+            return Err(Error(StatusCode::FORBIDDEN, "Confirm your password"));
+        }
+    }
+    if !who.interactive()
+        && (path == "/application" && req.method() == Method::POST
+            || path.starts_with("/application/") && path.ends_with("/security")
+            || path.starts_with("/api/channels/") && path.ends_with("/listener"))
     {
         return Err(FORBIDDEN);
     }
@@ -487,9 +583,7 @@ pub async fn valid(db: &Db, who: Identity) -> bool {
             .await
             .unwrap_or(false);
     }
-    db.run(move|c|Ok(c.query_row("SELECT EXISTS(SELECT 1 FROM users u WHERE u.id=?1 AND
-        (?2 IS NULL OR EXISTS(SELECT 1 FROM clients WHERE id=?2 AND owner=?1 AND (ttl=0 OR seen+ttl>unixepoch()))))",
-        params![who.uid,who.client],|r|r.get(0))?)).await.unwrap_or(false)
+    db.run(move |c| who.require_current(c)).await.is_ok()
 }
 pub async fn logout(State(db): State<Db>, Extension(who): Extension<Identity>) -> Result<Response> {
     if let Some(id) = who.client {
@@ -503,6 +597,56 @@ pub async fn logout(State(db): State<Db>, Extension(who): Extension<Identity>) -
     Ok(([(header::SET_COOKIE, cookie("", 0))], ()).into_response())
 }
 
+async fn confirm_password(db: &Db, who: Identity, pass: Option<String>) -> Result<()> {
+    if !who.interactive() {
+        return Err(FORBIDDEN);
+    }
+    if !who.basic {
+        let name = db
+            .run(move |c| {
+                Ok(c.query_row("SELECT name FROM users WHERE id=?", [who.uid], |r| r.get(0))?)
+            })
+            .await?;
+        let verified = verify(db, name, pass.ok_or(bad("Current password required"))?)
+            .await
+            .map_err(|e| {
+                if e.0 == StatusCode::UNAUTHORIZED {
+                    bad("Incorrect current password")
+                } else {
+                    e
+                }
+            })?;
+        if verified.uid != who.uid || verified.version != who.version {
+            return Err(DENIED);
+        }
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+pub struct Confirmation {
+    password: String,
+}
+pub async fn reauth(
+    State(db): State<Db>,
+    Extension(who): Extension<Identity>,
+    Json(body): Json<Confirmation>,
+) -> Result<StatusCode> {
+    if !who.browser {
+        return Err(FORBIDDEN);
+    }
+    confirm_password(&db, who, Some(body.password)).await?;
+    db.run(move |c| {
+        changed(c.execute(
+            "UPDATE clients SET elevated=unixepoch()+900
+            WHERE id=? AND owner=? AND EXISTS(SELECT 1 FROM users WHERE id=? AND auth_version=?)",
+            params![who.client, who.uid, who.uid, who.version],
+        )?)
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 #[derive(Deserialize)]
 pub struct Change {
     pass: String,
@@ -513,32 +657,14 @@ pub async fn password(
     Extension(who): Extension<Identity>,
     Json(body): Json<Change>,
 ) -> Result<()> {
-    if !who.basic {
-        let name = db
-            .run(move |c| {
-                Ok(c.query_row("SELECT name FROM users WHERE id=?", [who.uid], |r| r.get(0))?)
-            })
-            .await?;
-        verify(
-            &db,
-            name,
-            body.current.ok_or(bad("Current password required"))?,
-        )
-        .await
-        .map_err(|e| {
-            if e.0 == StatusCode::UNAUTHORIZED {
-                bad("Incorrect current password")
-            } else {
-                e
-            }
-        })?;
-    }
+    confirm_password(&db, who, body.current).await?;
     let hash = hash(body.pass).await?;
     db.dispatch(move |c, events| {
         let tx = c.transaction()?;
+        who.require_current(&tx)?;
         changed(tx.execute(
-            "UPDATE users SET password_hash=? WHERE id=?",
-            params![hash, who.uid],
+            "UPDATE users SET password_hash=?,auth_version=auth_version+1 WHERE id=? AND auth_version=?",
+            params![hash, who.uid, who.version],
         )?)?;
         tx.execute(
             "DELETE FROM clients WHERE owner=? AND id IS NOT ?",
@@ -561,15 +687,16 @@ pub async fn elevate(
     Path(id): Path<i64>,
     Json(body): Json<Elevation>,
 ) -> Result<StatusCode> {
-    if !who.basic && !who.elevated {
+    if who.client == Some(id) {
         return Err(FORBIDDEN);
     }
     if !(1..=3600).contains(&body.duration_seconds) {
         return Err(bad("Duration must be 1–3600 seconds"));
     }
     db.run(move |c| {
+        who.require_current(c)?;
         changed(c.execute(
-            "UPDATE clients SET elevated=unixepoch()+? WHERE owner=? AND id=?",
+            "UPDATE clients SET elevated=unixepoch()+? WHERE owner=? AND id=? AND token LIKE 'C%'",
             params![body.duration_seconds, who.uid, id],
         )?)
     })

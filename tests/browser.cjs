@@ -47,12 +47,14 @@ async function test() {
   await once(hook,'listening');
   await start();
   let page = await reopen();
+  const code = fs.readdirSync(folder).find(f => f.startsWith('.rotify-setup-'));
+  await page.fill('#setupCode',fs.readFileSync(path.join(folder,code),'utf8').trim());
   await page.fill('#username','tester');
   await page.fill('#password','test-password-123');
   await page.click('#signIn');
   const connected = () => page.waitForSelector('#connection:has-text("Connected")');
   await connected();
-  const [app] = await (await page.request.get(base+'/application')).json();
+  const [app] = await page.evaluate(async () => (await fetch('/application')).json());
   async function send(message) {
     const response = await fetch(base+'/message',{
       method:'POST', headers:{'X-Gotify-Key':app.token,'Content-Type':'application/json'},
@@ -214,7 +216,17 @@ async function test() {
   await (await file).setFiles({name:'avatar.png',mimeType:'image/png',buffer:image});
   await page.waitForSelector('#settingsStatus:has-text("updated")');
   await page.setViewportSize({width:375,height:690});
+  const {DatabaseSync} = require('node:sqlite');
+  const db = new DatabaseSync(path.join(folder,'test.db'));
+  db.exec('UPDATE clients SET elevated=0');
+  db.close();
   await page.click('[data-panel=devicesPage]');
+  await page.fill('#reauthPass','wrong');
+  await page.click('#confirmPassword .primary');
+  await page.waitForSelector('#reauthError:has-text("Incorrect")');
+  await page.fill('#reauthPass','test-password-123');
+  await page.click('#confirmPassword .primary');
+  await page.waitForSelector('#reauth',{state:'hidden'});
   await page.fill('#device','Phone');
   await page.click('#newClient button');
   await page.waitForSelector('#tokens button:has-text("Copy token")');

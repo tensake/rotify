@@ -39,7 +39,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let listener = tokio::net::TcpListener::bind(addr).await?;
     actions::configure()?;
     let db = Db::open(&file)?;
-    auth::initialize(&db, listener.local_addr()?.ip().is_loopback())
+    auth::initialize(&db, &file, listener.local_addr()?.ip().is_loopback())
         .await
         .map_err(|e| e.1)?;
     igotify::start(db.clone())?;
@@ -129,6 +129,7 @@ fn routes(db: Db) -> Router<Db> {
         .route("/current/user", get(auth::current))
         .route("/current/user/password", post(auth::password))
         .route("/auth/local/login", post(auth::login))
+        .route("/auth/reauth", post(auth::reauth))
         .route("/auth/logout", post(auth::logout))
         .route("/auth/oidc/callback", get(auth_off))
         .route("/auth/oidc/elevate", get(auth_off).post(auth_off))

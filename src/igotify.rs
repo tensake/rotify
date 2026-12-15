@@ -1,5 +1,6 @@
 //! iGotify's mobile Assistant endpoints. Delivery uses the local message
 //! transaction, so no per-device WebSocket, proxy headers or HTTP login.
+use crate::auth::{allow_url_tokens, token_header};
 use crate::db::{Db, Error, Result, bad};
 use axum::{
     Json, Router,
@@ -26,12 +27,22 @@ pub fn routes() -> Router<Db> {
     let devices = Router::new()
         .route("/Device", post(register).delete(unregister))
         .route("/device", post(register).delete(unregister))
-        .route("/Device/Test/{token}", get(test))
-        .route("/device/test/{token}", get(test))
-        .route("/Device/CustomHeaders/{token}", post(headers))
-        .route("/device/customheaders/{token}", post(headers))
-        .route("/device/customHeaders/{token}", post(headers))
+        .route("/Device/Test", get(test_header))
+        .route("/device/test", get(test_header))
+        .route("/Device/CustomHeaders", post(custom_header))
+        .route("/device/customheaders", post(custom_header))
+        .route("/device/customHeaders", post(custom_header))
         .route("/Version", get(version));
+    let devices = if allow_url_tokens() {
+        devices
+            .route("/Device/Test/{token}", get(test))
+            .route("/device/test/{token}", get(test))
+            .route("/Device/CustomHeaders/{token}", post(headers))
+            .route("/device/customheaders/{token}", post(headers))
+            .route("/device/customHeaders/{token}", post(headers))
+    } else {
+        devices
+    };
     let assistant = devices.clone().route("/version", get(version));
     devices
         .nest("/api", assistant.clone())
@@ -125,13 +136,38 @@ async fn register(
 }
 #[derive(Deserialize)]
 struct Token {
-    token: String,
+    token: Option<String>,
 }
-async fn unregister(State(db): State<Db>, Query(q): Query<Token>) -> Result<Json<Value>> {
+fn required_key(h: &HeaderMap) -> Result<String> {
+    token_header(h)
+        .map(str::to_owned)
+        .ok_or(Error(StatusCode::UNAUTHORIZED, "Missing credentials"))
+}
+async fn test_header(db: State<Db>, h: HeaderMap) -> Result<()> {
+    test(db, Path(required_key(&h)?)).await
+}
+async fn custom_header(
+    db: State<Db>,
+    h: HeaderMap,
+    items: Json<Vec<Value>>,
+) -> Result<Json<Value>> {
+    headers(db, Path(required_key(&h)?), items).await
+}
+async fn unregister(
+    State(db): State<Db>,
+    h: HeaderMap,
+    Query(q): Query<Token>,
+) -> Result<Json<Value>> {
+    let key = match q.token {
+        Some(token) if allow_url_tokens() => token,
+        Some(_) => return Err(bad("Send credentials in a header")),
+        None => required_key(&h)?,
+    };
     db.run(move |c| {
         let ok = c.execute(
-            "DELETE FROM ios_devices WHERE client=(SELECT id FROM clients WHERE token=?)",
-            [q.token],
+            "DELETE FROM ios_devices WHERE client=(SELECT id FROM clients
+             WHERE token=? AND token LIKE 'C%' AND (ttl=0 OR seen+ttl>unixepoch()))",
+            [key],
         )? > 0;
         Ok(answer(
             ok,

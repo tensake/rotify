@@ -29,6 +29,10 @@
       <h2 id="authTitle">Connecting…</h2>
       <p id="authHint"></p>
       <div id="credentials" hidden>
+        <div id="setupField" hidden>
+          <label for="setupCode">One-time setup code</label>
+          <input type="password" id="setupCode" autocomplete="off" spellcheck="false">
+        </div>
         <label for="username">Username</label>
         <input id="username" name="username" autocomplete="username" spellcheck="false" autocapitalize="none" autocorrect="off" required maxlength="80">
         <label for="password">Password</label>
@@ -230,6 +234,16 @@
       <label>Group name<input id="groupName" required maxlength="64" autocomplete="off" placeholder="Infrastructure"></label>
       <div id="groupProblem" role="alert"></div>
       <div class="row footer"><button type="button" id="removeGroup" class="danger">Delete group</button><button type="button" data-close>Cancel</button><button class="primary">Save</button></div>
+    </form>
+  </dialog>
+  <dialog id="reauth" aria-labelledby="reauthTitle">
+    <form id="confirmPassword" method="dialog">
+      <h2 id="reauthTitle">Confirm your password</h2>
+      <p>Unlock device management for 15 minutes.</p>
+      <input id="reauthUser" autocomplete="username" hidden>
+      <label>Current password<input id="reauthPass" type="password" autocomplete="current-password" required autofocus></label>
+      <p id="reauthError" class="danger" role="alert"></p>
+      <div class="row footer"><button type="button" id="reauthCancel">Cancel</button><button class="primary">Confirm</button></div>
     </form>
   </dialog>
   <dialog id="confirmation" aria-labelledby="question">

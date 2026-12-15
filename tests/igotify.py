@@ -2,6 +2,8 @@
 import base64
 import json
 import queue
+import sqlite3
+from pathlib import Path
 import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -54,14 +56,14 @@ with HTTPServer(("127.0.0.1", 0), Relay) as relay, tempfile.TemporaryDirectory()
             assert not call("POST", "/igotify/Device", reg | wrong)["Successful"]
         for endpoint in ("/igotify/Device", "/device", "/igotify/api/device"):
             assert call("POST", endpoint, reg)["Successful"]
-        assert call("POST", "/igotify/Device/CustomHeaders/"+token, b'[{"Key":"foo","Value":"bar"}]',
-                    **{"Content-Type":"application/json"})["Successful"]
-        call("GET", "/igotify/Device/Test/"+device)
+        assert call("POST", "/igotify/Device/CustomHeaders", b'[{"Key":"foo","Value":"bar"}]',
+                    **{"Content-Type":"application/json", "X-Gotify-Key":token})["Successful"]
+        call("GET", "/igotify/Device/Test/"+device, status=404, Authorization="Bearer "+token)
+        call("GET", "/igotify/Device/Test",Authorization="Bearer "+device)
         assert messages.get(timeout=3)["body"] == "Test Notification"
         Relay.fmt = ser.PublicFormat.SubjectPublicKeyInfo
         Relay.fail = True
-        path = "/message?token=" + app["token"]
-        call("POST", path, {"title":"🌧" * 80, "message":"☀" * 200, "priority":10})
+        call("POST", "/message", {"title":"🌧" * 80, "message":"☀" * 200, "priority":10},Authorization="Bearer "+app["token"])
         first = messages.get(timeout=3)
         assert first["image"] == f"https://rotify.example$$$1$$${token}"
         assert first["title"] == "🌧"*60+"..." and first["body"] == "☀"*80+"..."
@@ -70,11 +72,23 @@ with HTTPServer(("127.0.0.1", 0), Relay) as relay, tempfile.TemporaryDirectory()
     with server(folder, **config) as (_, call):
         assert any(c.get("iGotify") for c in call("GET", "/client"))
         assert messages.get(timeout=9) == first
+        call("DELETE", "/igotify/Device?token="+token,status=400)
+        with sqlite3.connect(Path(folder)/"smoke.db") as db:
+            db.execute("UPDATE clients SET ttl=1,seen=unixepoch()-10 WHERE id=?", (client["id"],))
+        assert not call("DELETE","/igotify/Device",Authorization="Bearer "+token)["Successful"]
+        with sqlite3.connect(Path(folder)/"smoke.db") as db:
+            assert db.execute("SELECT count(*) FROM ios_devices").fetchone() == (1,)
+            db.execute("UPDATE clients SET ttl=0 WHERE id=?", (client["id"],))
+        assert call("DELETE", "/igotify/Device",Authorization="Bearer "+token)["Successful"]
+        call("GET", "/Device/Test",status=404,Authorization="Bearer "+device)
+        assert call("POST", "/igotify/device", reg)["Successful"]
+    with server(folder, ROTIFY_ALLOW_URL_TOKENS="1", **config) as (_, call):
+        call("GET", "/igotify/Device/Test/"+device)
+        assert messages.get(timeout=3)["body"] == "Test Notification"
         assert call("DELETE", "/igotify/Device?token="+token)["Successful"]
-        call("GET", "/Device/Test/"+device, status=404)
         assert call("POST", "/igotify/device", reg)["Successful"]
         call("DELETE", f"/client/{client['id']}")
-        call("GET", "/Device/Test/"+device, status=404)
+        call("GET", "/Device/Test",status=404,Authorization="Bearer "+device)
         assert not call("POST", "/Device", reg)["Successful"]
     relay.shutdown()
     print("Registration, test push, encrypted payloads, retry after restart and revocation passed.")

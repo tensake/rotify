@@ -28,19 +28,35 @@ file. Keep this file private: it contains messages and integration keys.
 
 ## Accounts and deployment
 
-Open the local URL and create the owner account with a username and a password
-of at least 12 characters. There are no default credentials. On an existing
+Open the local URL and enter the one-time setup code from the
+`.rotify-setup-*` file named in the startup output, beside the database.
+Use the file from the current server process. Restarting invalidates earlier
+codes. Rotify removes the current file after setup. Choose a username and a
+password of at least 12 characters. There are no default credentials. On an existing
 0.2 database, the owner inherits the channels, messages and read positions.
 Old unauthenticated client keys are revoked; application tokens keep working
 for publishing only. Rotate any previously shared application keys. Existing
 additional users need a password assigned by an administrator.
 
 For unattended first startup, set `ROTIFY_ADMIN_PASSWORD` to initialize the
-`admin` account. It is only read before setup. A non-loopback bind requires
-the owner to be initialized. For an Internet-facing deployment, use an HTTPS
-reverse proxy, preserve the original Host and WebSocket upgrade headers, and
-set `ROTIFY_PUBLIC_URL=https://your-host.example` so cookies are Secure.
-Rotify itself serves plain HTTP. Back up the SQLite database before upgrades.
+`admin` account. Remove this variable after setup. A non-loopback bind or a
+configured `ROTIFY_PUBLIC_URL` requires an initialized owner at startup.
+
+Before publishing, back up the SQLite database and finish owner setup.
+Keep Rotify on loopback behind an HTTPS reverse proxy and set
+`ROTIFY_PUBLIC_URL=https://your-host.example`. Accept only the expected public
+hostname, preserve the Host and WebSocket upgrade headers, and restrict
+direct access to Rotify's plain HTTP listener. Browser cookies always have
+the Secure flag. Use HTTPS outside localhost and loopback. The first upgrade
+to schema 4 signs out existing browser sessions to invalidate older cookies.
+Gotify devices remain paired.
+
+Send API credentials using `X-Gotify-Key` or `Authorization: Bearer …` over
+HTTPS. Rotify disables URL credentials by default. For legacy clients that
+require them, `ROTIFY_ALLOW_URL_TOKENS=1` re-enables query tokens and Assistant
+token paths server-wide. Keep credentials, paths and query strings out of
+proxy logs even when URL authentication is disabled. Proxies can log a
+request before Rotify rejects it. Rotate any keys previously exposed in logs.
 
 - **User settings** (gear beside your name) → **Profile** changes the display
   name independently of your login. Click the avatar to replace it. Photos
@@ -50,19 +66,28 @@ Rotify itself serves plain HTTP. Back up the SQLite database before upgrades.
 - **Devices** lists browser sessions, allows remote sign-out, and creates,
   copies and revokes Gotify client tokens. Tokens created in the UI do not
   expire automatically. API clients can set `expiresAfterInactivitySeconds`.
+  Device and user management require Basic auth or a browser password check
+  within the last 15 minutes. The browser prompts again after that window.
+  Client tokens cannot manage devices, create applications, change passwords,
+  retrieve integration keys or rotate them.
 - **Security** changes your password and revokes other sessions and client
-  tokens. The browser that changed the password stays signed in.
+  tokens. The browser that changed the password stays signed in. Open
+  connections using the previous password disconnect, including Basic auth.
 - Sessions use random HttpOnly, SameSite=Strict cookies with a 180-day
   lifetime, renewed on activity at most once a day. Only a digest of each
   session key is stored in SQLite. Use the same browser profile and hostname;
   deleting site data or using a private window may discard the cookie.
 - Passwords use Argon2id. One password hash runs at a time off the event
-  loop. After 12 failed password attempts in one minute, the server rate-limits
-  password checks. Existing sessions and token traffic continue to work.
+  loop. After 12 failed password attempts for one username in a minute,
+  the server throttles checks for that username. A busy password worker
+  may return HTTP 429. Existing sessions and token traffic continue to work.
 - Accounts have separate profiles, read cursors, devices and browser sessions.
   The workspace is shared: all members can see and manage channels, application
   tokens, messages, dismissals and decisions. This is not tenant isolation.
-  User management requires an admin browser session or admin Basic auth.
+  Only administrators can manage users. **Deleting an account rotates
+  every application and listener token**, because all members could copy
+  them. Existing listeners disconnect. Update senders and listeners with
+  replacement keys from Channel settings after deleting a member.
 - The page connects on sign-in or load, verifies the socket on resume, and
   reconnects with backoff after outages. On reconnect, it fetches persisted
   history after subscribing. Losing connectivity does not clear the cookie.
@@ -198,8 +223,8 @@ websocat -H="X-Gotify-Key: $LISTENER_TOKEN" ws://127.0.0.1:8585/stream
 
 Each new message arrives as one JSON frame. For reliable catch-up, subscribe
 first, buffer live frames while fetching history, and deduplicate by message ID.
-The **Copy WebSocket URL** shortcut includes the secret in `?token=` for clients
-without header support. Keep this URL private. Use `wss://` over HTTPS.
+**Copy WebSocket URL** copies only the endpoint. Send the listener token
+in a header when opening the connection. Use `wss://` over HTTPS.
 
 Each channel supports one shared listener token. **Reset** replaces it;
 **Revoke** removes it. Both disconnect existing listeners and leave the send
@@ -210,7 +235,7 @@ token intact. The equivalent management calls are `PUT` and `DELETE` on
 ## Gotify clients and iPhone
 
 **User settings → Devices** creates or copies a **client** token.
-Receivers can use `GET /current/user` and `/stream?token=CLIENT_TOKEN`.
+Receivers can use `GET /current/user` and `/stream` with the client token in a header.
 Use an **application** token to publish.
 
 Rotify includes the iGotify mobile Assistant protocol. No additional container,
@@ -231,8 +256,11 @@ Rotify supports Assistant version discovery, automatic registration, logout,
 custom-header acknowledgement and test pushes, including the `/api` path
 prefix. Proxy credentials are unnecessary for in-process delivery and are not
 stored. The separate Assistant's management UI is replaced by Rotify Devices.
-Avoid recording device URLs or query strings in reverse-proxy logs: iGotify
-includes credentials in some URLs.
+Some iGotify versions require the [legacy URL option](#accounts-and-deployment)
+for test pushes, custom headers or logout. With the default settings, send
+the device key for `GET /Device/Test` or the active client key for
+`POST /Device/CustomHeaders` and `DELETE /Device` in the `X-Gotify-Key` header.
+Registration continues to use the JSON request body.
 
 Push still relies on SecNtfy and Apple's APNs. For each paired client Rotify
 fetches the device public key from `https://api.secntfy.app` and encrypts
@@ -255,15 +283,17 @@ are registered. This is route coverage, **not full compatibility**.
   server info, health, messages, application-specific pages and `/stream` work.
   `/version` and `/gotifyinfo` report the protocol target, not a Gotify build.
 - JSON, URL-encoded and multipart sends support `appid` or application token via
-  `?token=`, `X-Gotify-Key`, or `Authorization: Bearer …`. An application
+  `X-Gotify-Key` or `Authorization: Bearer …`. An application
   token permits only `POST /message` and overrides `appid`. For other endpoints
   use a client token, browser session or Basic auth.
 - `POST /auth/local/login` accepts Basic auth and a form `name`, or a JSON
   `username` and `password`, and sets a browser cookie. Cookie-authenticated
   writes need a matching `Origin` or `X-Rotify: web`. `POST /auth/logout`
   revokes the session. `POST /current/user/password` takes `pass` and, unless
-  using Basic auth, `current`. `POST /client/{id}/elevate` requires Basic auth
-  or a recently elevated session. OIDC routes return `501`. No plugin runtime:
+  using Basic auth, `current`. `POST /auth/reauth` with a JSON `password`
+  confirms the current browser for another 15 minutes.
+  `POST /client/{id}/elevate` only targets Gotify clients. Elevation never
+  grants a client token device or user management access. OIDC routes return `501`. No plugin runtime:
   `/plugin` returns `[]` and plugin-specific operations return `404`.
 - `GET /message` and `/application/{id}/message` return the newest entries
   first. `limit` is 1–200 (default 100). Follow `paging.next` for older entries;
@@ -297,7 +327,7 @@ reconnect and fetch recent history. Back up a live database using SQLite's
 backup facility rather than copying the main file without the WAL.
 
 Run these commands from the repository root. The API tests use Python 3.10+
-and disposable databases. The optional browser check needs Node.js 22+.
+and disposable databases. The optional browser check needs Node.js 22.13+.
 
 ```sh
 cargo fmt --check
@@ -305,6 +335,7 @@ cargo clippy --all-targets -- -D warnings
 cargo build --release --locked
 python3 tests/smoke.py
 python3 tests/auth.py
+python3 tests/security.py
 python3 tests/listeners.py
 python3 tests/rich.py
 python3 tests/igotify.py # local mock relay, requires Python cryptography

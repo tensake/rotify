@@ -51,6 +51,8 @@ cargo build --release --locked
 ```
 
 Open **[127.0.0.1:8585](http://127.0.0.1:8585)** and create the owner account.
+Enter the one-time code from the private file named in the startup output.
+For unattended startup, set `ROTIFY_ADMIN_PASSWORD` before the first launch.
 The web UI is bundled in the executable. Rotify stores messages, images and
 credentials in `rotify.db` in the working directory.
 

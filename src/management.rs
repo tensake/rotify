@@ -15,32 +15,44 @@ use serde_json::{Value, json};
 const APPS: &str =
     "SELECT id,name,description,priority,token,created,sort_key,image,last_used FROM applications";
 
-fn app_row(r: &Row) -> rusqlite::Result<Value> {
+fn app_row(r: &Row, include_token: bool) -> rusqlite::Result<Value> {
     let mut v = json!({"id":r.get::<_,i64>(0)?, "name":r.get::<_,String>(1)?,
         "description":r.get::<_,String>(2)?, "defaultPriority":r.get::<_,i64>(3)?,
-        "token":r.get::<_,String>(4)?, "createdAt":r.get::<_,String>(5)?,
+        "createdAt":r.get::<_,String>(5)?,
         "sortKey":r.get::<_,String>(6)?, "image":r.get::<_,String>(7)?, "internal":false});
+    if include_token {
+        v["token"] = r.get::<_, String>(4)?.into();
+    }
     if let Some(date) = r.get::<_, Option<String>>(8)? {
         v["lastUsed"] = date.into()
     }
     Ok(v)
 }
 fn app(c: &Connection, id: i64, include_token: bool) -> Result<Json<Value>> {
-    let mut v = c.query_row(&format!("{APPS} WHERE id=?"), [id], app_row)?;
-    if !include_token {
-        v.as_object_mut().unwrap().remove("token");
-    }
-    Ok(Json(v))
+    Ok(Json(c.query_row(
+        &format!("{APPS} WHERE id=?"),
+        [id],
+        |r| app_row(r, include_token),
+    )?))
 }
-pub async fn apps(State(db): State<Db>) -> Result<Json<Vec<Value>>> {
-    db.run(|c| list(c, &format!("{APPS} ORDER BY sort_key,id"), app_row))
-        .await
+pub async fn apps(
+    State(db): State<Db>,
+    Extension(who): Extension<Identity>,
+) -> Result<Json<Vec<Value>>> {
+    db.run(move |c| {
+        who.require_current(c)?;
+        list(c, &format!("{APPS} ORDER BY sort_key,id"), |r| {
+            app_row(r, who.interactive())
+        })
+    })
+    .await
 }
 pub async fn channels(
     State(db): State<Db>,
     Extension(who): Extension<Identity>,
 ) -> Result<Json<Vec<Value>>> {
     db.run(move|c| {
+        who.require_current(c)?;
         let mut stmt=c.prepare(
             "SELECT id,name,description,priority,token,created,sort_key,image,last_used,coalesce(r.last_read,0),
         (SELECT count(*) FROM messages WHERE appid=a.id AND id>coalesce(r.last_read,0) AND dismissed=0 AND trashed_at IS NULL),coalesce(group_id,0),
@@ -48,11 +60,11 @@ pub async fn channels(
         FROM applications a LEFT JOIN reads r ON r.appid=a.id AND r.owner=? ORDER BY sort_key,id")?;
         let rows=stmt.query_map([who.uid],
             |r| {
-                let mut v = app_row(r)?;
+                let mut v = app_row(r, who.interactive())?;
                 v["lastRead"] = r.get::<_, i64>(9)?.into();
                 v["unread"] = r.get::<_, i64>(10)?.into();
                 v["groupId"] = r.get::<_,i64>(11)?.into();
-                if let Some(token)=r.get::<_,Option<String>>(12)? {
+                if who.interactive() && let Some(token)=r.get::<_,Option<String>>(12)? {
                     v["listenerToken"]=token.into();
                 }
                 Ok(v)
@@ -172,8 +184,13 @@ fn name(s: &str) -> Result<&str> {
     }
 }
 
-pub async fn create_app(State(db): State<Db>, Json(a): Json<AppParams>) -> Result<Json<Value>> {
+pub async fn create_app(
+    State(db): State<Db>,
+    Extension(who): Extension<Identity>,
+    Json(a): Json<AppParams>,
+) -> Result<Json<Value>> {
     db.update("channels", move |c| {
+        who.require_current(c)?;
         c.execute(
             "INSERT INTO applications(name,description,priority,sort_key,group_id) VALUES(?,?,?,coalesce(?,(SELECT printf('b%010d',coalesce(max(id),0)) FROM applications)),nullif(?,0))",
             params![name(&a.name)?, a.description.unwrap_or_default(), a.default_priority.unwrap_or(0), a.sort_key,a.group_id],
@@ -211,8 +228,13 @@ pub async fn delete_app(State(db): State<Db>, Path(id): Path<i64>) -> Result<()>
     })
     .await
 }
-pub async fn set_listener(State(db): State<Db>, Path(id): Path<i64>) -> Result<Json<Value>> {
+pub async fn set_listener(
+    State(db): State<Db>,
+    Extension(who): Extension<Identity>,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>> {
     db.update("channels", move |c| {
+        who.require_current(c)?;
         let token: String = c.query_row(
             "INSERT OR REPLACE INTO listeners(appid) VALUES(?) RETURNING token",
             [id],
@@ -230,6 +252,7 @@ pub async fn revoke_listener(State(db): State<Db>, Path(id): Path<i64>) -> Resul
 }
 pub async fn rotate(
     State(db): State<Db>,
+    Extension(who): Extension<Identity>,
     Path(id): Path<i64>,
     Json(body): Json<Value>,
 ) -> Result<Json<Value>> {
@@ -237,6 +260,7 @@ pub async fn rotate(
         return Err(bad("Set regenerateToken to true"));
     }
     db.update("channels", move |c| {
+        who.require_current(c)?;
         let token: String = c.query_row("UPDATE applications SET token='A'||lower(hex(randomblob(16))) WHERE id=? RETURNING token", [id], |r| r.get(0))?;
         Ok(Json(json!({"regenerateToken":{"token":token}})))
     })
@@ -328,6 +352,7 @@ pub async fn clients(
     Extension(who): Extension<Identity>,
 ) -> Result<Json<Vec<Value>>> {
     db.run(move |c| {
+        who.require_current(c)?;
         let mut stmt = c.prepare(&format!(
             "SELECT {CLIENT_FIELDS},EXISTS(SELECT 1 FROM ios_devices WHERE client=clients.id)
           FROM clients WHERE owner=? AND (ttl=0 OR seen+ttl>unixepoch()) ORDER BY id"
@@ -351,6 +376,7 @@ pub async fn create_client(
     Json(v): Json<Client>,
 ) -> Result<Json<Value>> {
     db.run(move |c| {
+        who.require_current(c)?;
         Ok(Json(c.query_row(
             &format!("INSERT INTO clients(name,ttl,owner,seen) VALUES(?,?,?,unixepoch()) RETURNING {CLIENT_FIELDS}"),
             params![name(&v.name)?, v.expires_after_inactivity_seconds,who.uid],
@@ -366,6 +392,7 @@ pub async fn edit_client(
     Json(v): Json<Client>,
 ) -> Result<Json<Value>> {
     db.run(move |c| {
+        who.require_current(c)?;
         let mut value = c.query_row(
             &format!("UPDATE clients SET name=?,ttl=? WHERE id=? AND owner=? AND token LIKE 'C%' AND (ttl=0 OR seen+ttl>unixepoch()) RETURNING {CLIENT_FIELDS}"),
             params![name(&v.name)?, v.expires_after_inactivity_seconds, id,who.uid],
@@ -382,6 +409,7 @@ pub async fn delete_client(
     Path(id): Path<i64>,
 ) -> Result<()> {
     db.dispatch(move |c, events| {
+        who.require_current(c)?;
         changed(c.execute("DELETE FROM clients WHERE id=? AND owner=?", [id, who.uid])?)?;
         let _ = events.send(Event::Recheck);
         Ok(())
@@ -420,9 +448,14 @@ pub async fn user(State(db): State<Db>, Path(id): Path<i64>) -> Result<Json<Valu
     })
     .await
 }
-pub async fn create_user(State(db): State<Db>, Json(v): Json<User>) -> Result<Json<Value>> {
+pub async fn create_user(
+    State(db): State<Db>,
+    Extension(who): Extension<Identity>,
+    Json(v): Json<User>,
+) -> Result<Json<Value>> {
     let hash = auth::hash(v.pass.ok_or(bad("Password required"))?).await?;
     db.run(move |c| {
+        who.require_current(c)?;
         Ok(Json(c.query_row(
             "INSERT INTO users(name,admin,password_hash) VALUES(?,?,?) RETURNING id,name,admin,created",
             params![name(&v.name)?, v.admin,hash],
@@ -448,9 +481,10 @@ pub async fn edit_user(
         None => None,
     };
     db.dispatch(move |c,events| {
+        who.require_current(c)?;
         let tx=c.transaction()?;
         let user=tx.query_row(
-            "UPDATE users SET name=?,admin=?,password_hash=coalesce(?,password_hash) WHERE id=? RETURNING id,name,admin,created",
+            "UPDATE users SET name=?,admin=?,password_hash=coalesce(?3,password_hash),auth_version=auth_version+(?3 IS NOT NULL) WHERE id=?4 RETURNING id,name,admin,created",
             params![name(&v.name)?, v.admin,hash,id],
             user_row,
         )?;
@@ -461,13 +495,31 @@ pub async fn edit_user(
     })
     .await
 }
-pub async fn delete_user(State(db): State<Db>, Path(id): Path<i64>) -> Result<()> {
+pub async fn delete_user(
+    State(db): State<Db>,
+    Extension(who): Extension<Identity>,
+    Path(id): Path<i64>,
+) -> Result<()> {
     if id == 1 {
         return Err(bad("Cannot delete the local user"));
     }
     db.dispatch(move |c, events| {
-        changed(c.execute("DELETE FROM users WHERE id=?", [id])?)?;
+        who.require_current(c)?;
+        let tx = c.transaction()?;
+        changed(tx.execute("DELETE FROM users WHERE id=?", [id])?)?;
+        // All members could copy every integration key. Replace listener IDs
+        // as well so open streams cannot follow the replacement token.
+        tx.execute(
+            "UPDATE applications SET token='A'||lower(hex(randomblob(16)))",
+            [],
+        )?;
+        tx.execute(
+            "INSERT OR REPLACE INTO listeners(appid) SELECT appid FROM listeners",
+            [],
+        )?;
+        tx.commit()?;
         let _ = events.send(Event::Recheck);
+        let _ = events.send(Event::Refresh("channels"));
         Ok(())
     })
     .await

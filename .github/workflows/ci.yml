@@ -41,7 +41,7 @@ jobs:
         run: cargo build --release --locked
       - name: Test API, persistence and integrations
         run: |
-          for suite in smoke auth listeners rich igotify; do
+          for suite in smoke auth security listeners rich igotify; do
             /usr/bin/python3 -B "tests/$suite.py"
           done
       - name: Test web UI in Chromium

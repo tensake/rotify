@@ -51,7 +51,7 @@ pub fn changed(rows: usize) -> Result<()> {
 pub fn list(
     db: &Connection,
     sql: &str,
-    map: fn(&rusqlite::Row) -> rusqlite::Result<Value>,
+    map: impl FnMut(&rusqlite::Row) -> rusqlite::Result<Value>,
 ) -> Result<Json<Vec<Value>>> {
     let mut stmt = db.prepare(sql)?;
     let rows = stmt.query_map([], map)?.collect::<rusqlite::Result<_>>()?;
@@ -87,6 +87,9 @@ impl Db {
         }
         if db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? == 2 {
             db.execute_batch(include_str!("trash.sql"))?;
+        }
+        if db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? == 3 {
+            db.execute_batch(include_str!("security.sql"))?;
         }
         let (jobs, mut rx) = mpsc::channel::<Job>(16);
         let (events, _) = broadcast::channel(32);
