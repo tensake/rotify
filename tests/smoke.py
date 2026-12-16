@@ -15,12 +15,12 @@ BINARY = Path(os.environ.get("ROTIFY_TEST_BIN", ROOT / "target/release/rotify"))
 
 
 @contextmanager
-def server(folder, login=True, **config):
+def server(folder, login=True, *, command=None, stderr=None, **config):
     env = {k:v for k,v in os.environ.items() if not k.startswith("ROTIFY_") and k != "SECNTFY_SERVER_URL"}
     if login and "ROTIFY_PUBLIC_URL" in config:
         config.setdefault("ROTIFY_ADMIN_PASSWORD", "smoke test password")
     proc = subprocess.Popen(
-        [BINARY], cwd=folder, stdout=subprocess.PIPE,
+        command or [BINARY], cwd=folder, stdout=subprocess.PIPE, stderr=stderr,
         env=dict(env, ROTIFY_BIND="127.0.0.1:0", ROTIFY_DB="smoke.db", **config), text=True
     )
     try:

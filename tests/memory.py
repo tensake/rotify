@@ -24,8 +24,11 @@ def run(folder, hooks):
             call("POST","/auth/local/login",{"username":"admin","password":"smoke test password"})
             call.cookie = call.set_cookie.split(";")[0]
         data = {"idle": sample(call.pid)}
-        for url in ("/", "/ui.js", "/ui.css", "/markdown.mjs", "/embeds.js", "/api/channels"):
+        for url in ("/", "/ui.js", "/ui.css", "/markdown.mjs", "/embeds.js",
+                    "/current/user", "/api/channels", "/api/groups", "/api/history"):
             call("GET", url)
+        with websocket(host, call.cookie, "/api/live"):
+            data["inbox + 1 live WS"] = sample(call.pid)
         sockets = [websocket(host,call.cookie) for _ in range(10)]
         for i in range(1000):
             m = call("POST", "/message", {"appid": 1, "message": "x"*512})
@@ -53,7 +56,10 @@ def run(folder, hooks):
             call("POST", url, body, status=204)
         call("GET", "/api/history?appid=1&limit=100")
         data["+ 100 Discord embeds, sockets closed"] = sample(call.pid)
-        return data
+    with server(folder, login=False, ROTIFY_WEBHOOKS=hooks) as (_, call):
+        assert call("GET", "/health")["database"] == "green"
+        data["restart + health check"] = sample(call.pid)
+    return data
 
 
 if __name__ == "__main__":

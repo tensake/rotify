@@ -15,7 +15,8 @@
 
 Send a backup report, watch a deployment or approve a release from one
 inbox. Each application gets its own channel, so you can follow everything
-live and still find last Tuesday's alert.
+live and still find last Tuesday's alert. The [profiled Linux build](#footprint)
+used **under 3 MB of idle RAM** on a Raspberry Pi 5.
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/inbox.png">
@@ -81,15 +82,18 @@ One process serves the API, WebSockets and web UI. No separate database
 server or JavaScript runtime is required. For small computers, use the
 [compact Linux build](docs/guide.md#compact-linux-build) for x86-64 or ARM64.
 
-| Linux x86-64 · compact v0.7.0 | Memory (RSS) |
-| --- | ---: |
-| Idle after sign-in | 4.13 MiB |
-| 1,000 messages and 10 open WebSockets | 4.37 MiB |
-| Plus image transfers and webhook deliveries | 4.41 MiB |
-| Plus 100 Discord embeds, sockets closed | 4.33 MiB |
+| Profiled build · process RSS | Raspberry Pi 5 | Linux x86-64 |
+| --- | ---: | ---: |
+| Idle after sign-in | **2.39 MiB** | **2.32 MiB** |
+| Inbox loaded, one live WebSocket | 2.67 MiB | 2.61 MiB |
+| 1,000 messages and 10 open WebSockets | 2.88 MiB | 2.87 MiB |
+| Plus image transfers and webhook deliveries | 3.11 MiB | 3.29 MiB |
+| Plus 100 Discord embeds, sockets closed | 3.09 MiB | 3.34 MiB |
 
-Password hashing briefly peaked at 22.94 MiB. These are local measurements,
-not Raspberry Pi results. [Benchmark method and previous versions →](docs/guide.md#measured-footprint)
+These are medians from three runs of the `--profile` build on `main`.
+On the Pi, 2.39 MiB is about 2.51 MB. Allow extra RAM for traffic and
+password hashing, which briefly peaked at 20.58 MiB on the Pi.
+[Benchmark method and previous versions →](docs/guide.md#measured-footprint)
 
 ## Prototype status
 

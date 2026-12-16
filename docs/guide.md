@@ -29,15 +29,27 @@ file. Keep this file private: it contains messages and integration keys.
 ### Compact Linux build
 
 Use the static musl executable for lower idle RSS. It includes SQLite and the
-web UI. To build on Linux, install stable Rust with rustup, Bash and Zig 0.14.1
-(`zig` on PATH). The same commands work for cross-compiling:
+web UI. For the lowest idle RSS, build on Linux with stable Rust via rustup,
+Bash, Zig 0.14.1 (`zig` on PATH), Python 3.10+ and QEMU user-mode emulation
+(`qemu-user` on Debian/Ubuntu). The same commands work for cross-compiling:
 
 ```sh
 arch=x86_64  # use aarch64 for 64-bit Raspberry Pi OS
 rustup target add "$arch-unknown-linux-musl"
-scripts/compact.sh "$arch"
+scripts/compact.sh "$arch" --profile
 export ROTIFY_TEST_BIN="$PWD/target/$arch-unknown-linux-musl/release/rotify"
 ```
+
+`--profile` runs a temporary copy under QEMU on loopback with a disposable
+database. The linker groups functions in first-use order, so signing in,
+opening the inbox and sending messages touch fewer pages. Both builds use
+the same application code. Omit `--profile` to skip the extra link and the
+Python and QEMU build dependencies. Neither is needed to run the binary.
+
+Both compact builds omit unused SQLite extensions (including FTS and R-tree)
+and reduce the per-connection lookaside pool to 16 KiB. Search uses ordinary
+SQL and SQLite JSON. The database format, WAL, foreign keys and password
+hashing parameters are unchanged.
 
 Run `"$ROTIFY_TEST_BIN"` on a matching host, or copy the executable to the
 target computer. All test scripts accept `ROTIFY_TEST_BIN`. Native builds can
@@ -451,9 +463,27 @@ only the server process, not the browser, receiver, system disk cache, or test d
 
 ### Measured footprint
 
-Linux x86-64, release build, medians of three runs in MiB. These aren't
-Raspberry Pi measurements. The 0.6.0 executable is 3.45 MiB. Versions 0.3 onward
-include setup and two subsequent sign-ins before the first idle sample.
+Run `python3 -B tests/memory.py` with `ROTIFY_TEST_BIN` set to the
+[profiled executable](#compact-linux-build) on the target host. The numbers
+below are median process RSS in MiB from three fresh databases, measured
+natively on a Raspberry Pi 5 (64-bit Linux, 16 KiB pages) and an x86-64
+Linux laptop (4 KiB pages). The baseline is the compact v0.7.0 build on the
+same machines. The profiled build is newer than the v0.7.0 release assets.
+
+| Workload | Pi 5 baseline | Pi 5 profiled | x86-64 baseline | x86-64 profiled |
+| --- | ---: | ---: | ---: | ---: |
+| Idle after setup and two logins | 3.78 | 2.39 | 4.26 | 2.32 |
+| Fetch inbox assets, account, channels, groups and history, open one live socket | 3.94 | 2.67 | 4.43 | 2.61 |
+| 1,000 messages, 10 open sockets, periodic history reads | 4.00 | 2.88 | 4.51 | 2.87 |
+| Add 10 PNG uploads, downloads and HTTP callbacks | 4.05 | 3.11 | 4.54 | 3.29 |
+| Close sockets, load editor, send 100 large embeds and fetch history | 3.95 | 3.09 | 4.47 | 3.34 |
+| Restart on the populated database and check health | 3.67 | 2.52 | 4.14 | 2.39 |
+
+The first five samples are cumulative. RSS comes from `/proc/PID/smaps_rollup`;
+the separate high-water mark (`VmHWM`) during sign-in reached 20.58 MiB on
+the Pi and 21.29 MiB on x86-64. Idle RSS is not a container memory limit.
+Compiler versions, page size, filesystem and which routes have been used can
+all affect page residency.
 
 The compact build statically links musl and SQLite. On Linux, Rotify asks
 the kernel to disable transparent huge pages for this process so a mostly
@@ -461,6 +491,12 @@ unused worker stack doesn't occupy an entire 2 MiB page. The password
 hash still uses Argon2id's 19 MiB workspace. RSS counts all resident code
 pages, even pages shared with other programs. Compare PSS too on machines
 already using glibc and SQLite.
+
+#### Earlier x86-64 measurements
+
+Historical results below use the earlier workload without the separate
+connected-inbox or restart samples. Versions 0.3 onward include setup and
+two subsequent sign-ins before the first idle sample.
 
 | 0.7.0 workload | Compact RSS | Compact PSS | Anonymous |
 | --- | ---: | ---: | ---: |

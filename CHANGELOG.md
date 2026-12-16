@@ -1,6 +1,13 @@
 # Changelog
 
-## 0.7.0 · Unreleased
+## Unreleased
+
+- Reduce idle RAM in compact Linux builds. Group frequently used functions
+  together at link time and trim unused SQLite extensions and preallocation.
+- Measure memory with a connected inbox and after restarting on populated
+  databases, in addition to the existing sign-in and message workloads.
+
+## 0.7.0
 
 - Configure incoming Discord-compatible webhooks in **User settings → Webhooks**.
   Each has its own URL, name, avatar and destination. Reset one URL or remove

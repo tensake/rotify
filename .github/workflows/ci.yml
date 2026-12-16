@@ -28,7 +28,7 @@ jobs:
       - name: Install build and test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config libsqlite3-dev python3-cryptography
+          sudo apt-get install -y pkg-config libsqlite3-dev python3-cryptography qemu-user
           rustup toolchain install stable --profile minimal --component rustfmt,clippy
           rustup default stable
           rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
@@ -44,7 +44,7 @@ jobs:
           node --check tests/browser.cjs
       - name: Build compact Linux server
         run: |
-          scripts/compact.sh x86_64
+          scripts/compact.sh x86_64 --profile
           echo "ROTIFY_TEST_BIN=$PWD/target/x86_64-unknown-linux-musl/release/rotify" >> "$GITHUB_ENV"
       - name: Test API, persistence and integrations
         run: |
@@ -60,7 +60,7 @@ jobs:
       - name: Cross-compile ARM64 and package Linux executables
         if: github.event_name != 'pull_request'
         run: |
-          scripts/compact.sh aarch64
+          scripts/compact.sh aarch64 --profile
           for arch in x86_64 aarch64; do
             tar -czf "rotify-linux-$arch.tar.gz" -C "target/$arch-unknown-linux-musl/release" rotify -C "$GITHUB_WORKSPACE" README.md CHANGELOG.md docs web/vendor/markdown-it.LICENSE
           done
