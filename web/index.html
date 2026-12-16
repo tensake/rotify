@@ -99,6 +99,7 @@
       <input id="images" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
       <button id="attach" class="icon" type="button" aria-label="Attach images" title="Attach images"><svg viewBox="0 0 24 24"><path d="M20 11 11 20A6 6 0 0 1 3 12L13 2A4 4 0 0 1 19 8L9 18A2 2 0 0 1 6 15L15 6"/></svg></button>
       <textarea id="text" aria-label="Message" name="message" rows="1" maxlength="16000" placeholder="Message"></textarea>
+      <button id="embed" class="icon" type="button" aria-label="Embed editor" title="Embed editor"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M6 4v16m4-11h8m-8 5h5"/></svg></button>
       <button id="rich" class="icon" type="button" aria-label="Message options" title="Title, fields and buttons"><svg viewBox="0 0 24 24"><path d="M3 6h6m4 0h8M3 12h11m4 0h3M3 18h3m4 0h11"/><circle cx="11" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></svg></button>
       <button type="submit" class="primary icon" title="Send message" aria-label="Send message"><svg viewBox="0 0 24 24"><path d="m3 3 19 9-19 9 3-9zm3 9h15"/></svg></button>
     </form>
@@ -106,6 +107,36 @@
     <div id="notice" role="status"></div>
   </main>
   </div>
+  <section id="editor" class="settings" aria-labelledby="editorTitle" hidden>
+    <form id="embedForm" method="post" action="/message" aria-labelledby="editorTitle">
+      <header>
+        <button type="button" id="backEditor" class="icon" aria-label="Back to channel" title="Back to channel (Esc)"><svg viewBox="0 0 24 24"><path d="M10 5l-7 7 7 7M3 12h18"/></svg></button>
+        <h1 id="editorTitle" tabindex="-1">Embed editor</h1>
+        <button type="button" id="copyPayload">Copy JSON</button>
+        <button type="submit" id="applyEmbed">Apply</button>
+        <button type="submit" class="primary" id="sendEmbed">Send</button>
+      </header>
+      <div class="studio">
+        <div class="editorInputs">
+          <div class="row"><h2 id="editorChannel"></h2><button type="button" id="jumpPreview">Preview ↓</button></div>
+          <label for="embedContent">Message</label>
+          <textarea id="embedContent" name="content" rows="3" maxlength="16000" placeholder="Add a message above your embeds"></textarea>
+          <div class="row"><h2>Embeds</h2><span id="embedCount"></span></div>
+          <div id="embedList"></div>
+          <button type="button" id="addEmbed">+ Add embed</button>
+          <label for="embedFiles">Attach images · up to 4, 8 MiB total</label>
+          <input id="embedFiles" name="images" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple>
+          <div id="editorFiles"></div>
+          <datalist id="fileNames"></datalist>
+        </div>
+        <div class="previewColumn" id="previewColumn" tabindex="-1">
+          <div class="row"><h2>Live preview</h2><button type="button" id="jumpEditor">Edit ↑</button></div>
+          <div id="embedPreview"></div>
+        </div>
+      </div>
+      <div id="editorError" role="alert"></div>
+    </form>
+  </section>
   <dialog id="viewer" aria-label="Image preview">
     <button type="button" class="icon" aria-label="Close image"><svg><use href="#close"/></svg></button>
     <img alt="">
@@ -129,6 +160,7 @@
       <div class="heading">User settings</div>
       <button data-panel="profilePage"><svg viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>Profile</button>
       <button data-panel="devicesPage"><svg viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></svg>Devices</button>
+      <button data-panel="hooksPage"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="3"/><circle cx="5" cy="17" r="3"/><circle cx="19" cy="17" r="3"/><path d="m7 14 4-6m3 0 4 6M8 17h8"/></svg>Webhooks</button>
       <button data-panel="securityPage"><svg viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>Security</button>
       <button id="logout" class="danger">Log out</button>
     </div>
@@ -176,6 +208,19 @@
             <button class="primary">Pair iPhone</button>
           </form>
         </details>
+      </section>
+      <section id="hooksPage" hidden>
+        <h2>Webhooks</h2>
+        <p>Send Discord-style notifications to a channel. Each webhook has its own private URL.</p>
+        <button class="primary" id="newHook">+ New webhook</button>
+        <form id="hookForm" method="post" action="/api/incoming-webhooks" aria-labelledby="hookHeading" hidden>
+          <h3 id="hookHeading">New webhook</h3>
+          <label for="hookName">Name<input id="hookName" required name="name" maxlength="80" placeholder="Backup server"></label>
+          <label for="hookChannel">Channel<select id="hookChannel" name="appid" required></select></label>
+          <label for="hookAvatar">Avatar URL<input id="hookAvatar" name="avatar_url" type="url" maxlength="2048" placeholder="https://example.org/icon.png"></label>
+          <div class="row"><button type="button" id="cancelHook">Cancel</button><button class="primary" id="saveHook">Save webhook</button></div>
+        </form>
+        <div id="hookList"></div>
       </section>
       <section id="securityPage" hidden>
         <h2>Security</h2>
@@ -242,7 +287,7 @@
   <dialog id="reauth" aria-labelledby="reauthTitle">
     <form id="confirmPassword" method="dialog">
       <h2 id="reauthTitle">Confirm your password</h2>
-      <p>Unlock device management for 15 minutes.</p>
+      <p>Unlock device and webhook management for 15 minutes.</p>
       <input id="reauthUser" autocomplete="username" hidden>
       <label>Current password<input id="reauthPass" type="password" autocomplete="current-password" required autofocus></label>
       <p id="reauthError" class="danger" role="alert"></p>

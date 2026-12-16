@@ -4,7 +4,7 @@
 <h1 align="center">Rotify</h1>
 <p align="center">
   <strong>A self-hosted inbox for your servers, scripts and automations.</strong><br>
-  Rust · SQLite · Gotify API · Private prototype
+  Rust · SQLite · Gotify API · Discord webhooks · Private prototype
 </p>
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
@@ -27,6 +27,9 @@ live and still find last Tuesday's alert.
 - **Organize alerts.** Group channels, drag them into order and keep a separate
   read position for each person. Dismiss a message to keep it in history,
   or move it to searchable Trash and restore it later.
+- **Receive Discord webhooks.** Create a [private URL](docs/guide.md#incoming-discord-webhooks)
+  for each sender. Compose rich cards in the full-page embed editor, preview
+  them as you type and copy the JSON for your automation.
 - **Act on a message.** Include Markdown, images and structured fields.
   Buttons can save a decision locally or [send a webhook](docs/guide.md#decisions-and-webhooks)
   with a stable event ID for retries.
@@ -75,15 +78,17 @@ For remote access, see [HTTPS and account setup](docs/guide.md#accounts-and-depl
 ## Footprint
 
 One process serves the API, WebSockets and web UI. No separate database
-server or JavaScript runtime is required.
+server or JavaScript runtime is required. For small computers, use the
+[compact Linux build](docs/guide.md#compact-linux-build) for x86-64 or ARM64.
 
-| Linux x86-64 · v0.6.0 | Memory (RSS) |
+| Linux x86-64 · compact v0.7.0 | Memory (RSS) |
 | --- | ---: |
-| Idle after sign-in | 6.67 MiB |
-| 1,000 messages and 10 open WebSockets | 7.19 MiB |
-| Plus image transfers and webhook deliveries | 7.40 MiB |
+| Idle after sign-in | 4.13 MiB |
+| 1,000 messages and 10 open WebSockets | 4.37 MiB |
+| Plus image transfers and webhook deliveries | 4.41 MiB |
+| Plus 100 Discord embeds, sockets closed | 4.33 MiB |
 
-Password hashing briefly peaked at 25.32 MiB. These are local measurements,
+Password hashing briefly peaked at 22.94 MiB. These are local measurements,
 not Raspberry Pi results. [Benchmark method and previous versions →](docs/guide.md#measured-footprint)
 
 ## Prototype status

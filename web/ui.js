@@ -1,4 +1,4 @@
-import MarkdownIt from '/markdown.mjs';
+import {format,renderEmbeds,webURL} from '/embeds.js';
 
 const $ = id => document.getElementById(id);
 const node = (tag, cls, text) => {
@@ -16,7 +16,7 @@ function icon(name) {
 }
 let channels = [], groups = [];
 const hashView = () => location.hash === '#trash' ? 'trash' : Number(location.hash.slice(1)) || 0;
-let selected = location.hash.startsWith('#settings/')
+let selected = /^#(settings|embed)\//.test(location.hash)
   ? history.state?.from ?? (Number(location.hash.split('/')[1]) || 0)
   : hashView();
 let cursor = '', revision = 0, latest = 0, previousDay = '', noticeTimer, searchTimer, refreshTimer;
@@ -34,7 +34,8 @@ function notify(message) {
   noticeTimer = setTimeout(() => $('notice').textContent = '', 3500);
 }
 function report(e) {
-  if ($('groupDialog').open) $('groupProblem').textContent = e.message;
+  if (!$('editor').hidden) $('editorError').textContent = e.message;
+  else if ($('groupDialog').open) $('groupProblem').textContent = e.message;
   else if (!$('channelPage').hidden) channelStatus(e.message,true);
   else if ($('preferencesPage').open) settingsStatus(e.message,true);
   else notify(e.message);
@@ -100,7 +101,7 @@ async function api(path, method = 'GET', body, retry = true) {
 function sidebar(open) {
   $('sidebar').classList.toggle('open', open);
   $('menu').setAttribute('aria-expanded', String(open));
-  $('workspace').inert = open || !$('channelPage').hidden;
+  $('workspace').inert = open || !$('channelPage').hidden || !$('editor').hidden;
   if (open) $('closeNav').focus();
   else if (matchMedia('(max-width:760px)').matches) $('menu').focus();
 }
@@ -109,6 +110,7 @@ $('closeNav').onclick = () => sidebar(false);
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape' || document.querySelector('dialog[open]')) return;
   if (drag) finishDrag(false);
+  else if (!$('editor').hidden) closeEditor();
   else if (!$('channelPage').hidden) closeChannel();
   else if ($('sidebar').classList.contains('open')) sidebar(false);
 });
@@ -243,7 +245,7 @@ function navigation() {
   $('headIcon').setAttribute('href', trash ? '#bin' : active ? '#hash' : '#inbox');
   $('title').textContent = trash ? 'Trash' : active?.name || 'All messages';
   $('description').textContent = trash ? 'Restore deleted messages to their original channels.' : active?.description || '';
-  document.title = `${$('title').textContent} · Rotify`;
+  document.title = `${$('editor').hidden ? $('title').textContent : 'Embed editor'} · Rotify`;
   $('settings').hidden = !active;
   $('composerDock').inert = !active;
   composerSpace();
@@ -259,7 +261,10 @@ async function syncChannels(withGroups=false) {
   if (request === channelRequest) channels = list;
   else if (initialRoute) return;
   for (const id of drafts.keys()) if (!channel(id)) drafts.delete(id);
-  if (selected !== 'trash' && !current() && (selected || !location.hash)) selected = channels[0]?.id || 0;
+  if (selected !== 'trash' && !current() && (selected || !location.hash)) {
+    closeEditor();
+    selected = channels[0]?.id || 0;
+  }
   if (!$('channelPage').hidden) {
     if (editing && !channel(editing.id)) closeChannel();
     else {
@@ -273,11 +278,12 @@ async function syncChannels(withGroups=false) {
   navigation();
   if (initialRoute) {
     initialRoute = false;
-    if (location.hash.startsWith('#settings/')) route();
+    if (/^#(settings|embed)\//.test(location.hash)) route();
   }
 }
 let destination = null;
 function choose(id) {
+  closeEditor();
   sidebar(false);
   clearTimeout(searchTimer);
   clearTimeout(readTimer);
@@ -323,23 +329,6 @@ function welcome() {
     channels.length ? 'Messages from all your channels will appear here.' : 'Create your first channel to start receiving notifications.';
   $('command').textContent = app ? command(app) : '';
 }
-const markdown = MarkdownIt({html:false,breaks:true,linkify:true});
-markdown.validateLink = url => /^https?:\/\//i.test(url);
-function format(el,value) {
-  el.classList.add('markdown');
-  // markdown-it escapes raw HTML, including on browsers without setHTML.
-  const html = markdown.render(value);
-  if (el.setHTML) el.setHTML(html);
-  else el.innerHTML = html;
-  for (const a of el.querySelectorAll('a')) {
-    a.rel = 'noreferrer';
-    a.target = '_blank';
-  }
-  for (const img of el.querySelectorAll('img')) {
-    img.loading = 'lazy';
-    img.referrerPolicy = 'no-referrer';
-  }
-}
 function showImage(src,alt) {
   const img = $('viewer').querySelector('img');
   img.alt = alt;
@@ -349,8 +338,9 @@ function showImage(src,alt) {
 $('viewer').onclick = () => $('viewer').close();
 $('viewer').onclose = () => $('viewer').querySelector('img').removeAttribute('src');
 
-function extras(content,m) {
+function extras(content,m,previewFiles) {
   const data = m.extras || {};
+  const used = renderEmbeds(content,data['rotify::embeds'],data['rotify::files'],showImage);
   const fields = data['rotify::fields'];
   if (Array.isArray(fields) && fields.length) {
     const list = node('dl','fields');
@@ -362,13 +352,15 @@ function extras(content,m) {
     content.append(list);
   }
   const images = data['rotify::images'];
-  const urls = Array.isArray(images) ? images.filter(s => typeof s === 'string' && /^\/attachments\/[a-f0-9]+\.\w+$/.test(s)) : [];
+  const urls = previewFiles ? previewFiles.map(f=>f.url).filter(url=>!used.has(url)) :
+    Array.isArray(images) ? images.filter(s => typeof s === 'string' && !used.has(s) && /^\/attachments\/[a-f0-9]+\.\w+$/.test(s)) : [];
   const remote = data['client::notification']?.bigImageUrl;
-  if (typeof remote === 'string' && /^https?:\/\//i.test(remote) && !urls.some(path => remote.endsWith(path))) urls.push(remote);
+  if (webURL(remote) && ![...used,...urls].some(path => remote.endsWith(path))) urls.push(remote);
   if (urls.length) {
     const gallery = node('div','gallery');
     for (const url of urls) {
       const button = node('button');
+      button.type = 'button';
       const img = node('img','picture');
       img.alt = m.title || 'Attached image';
       img.referrerPolicy = 'no-referrer';
@@ -395,6 +387,8 @@ function responseRow(id,response,choices = [response]) {
   for (const b of choices) {
     if (response && (response.status !== 'failed' || response.value !== b.value)) continue;
     const button = node('button','',response ? 'Retry' : b.label);
+    button.type = 'button';
+    button.disabled = id == null;
     button.onclick = async () => {
       for (const other of row.querySelectorAll('button')) other.disabled = true;
       try {
@@ -409,26 +403,35 @@ function responseRow(id,response,choices = [response]) {
   }
   return row;
 }
-function render(m) {
+function render(m,previewFiles) {
   const app = channel(m.appid);
   const article = node('article'), content = node('div','content');
-  article.dataset.id = m.id;
+  if (!previewFiles) article.dataset.id = m.id;
   article.dataset.dismissed = !!m.dismissed;
   if (m.trashedAt) article.dataset.trashed = m.trashedAt;
   const date = new Date(m.date);
   const time = node('time','',date.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}));
   time.dateTime = m.date;
   time.title = date.toLocaleString();
-  content.append(node('strong','',app?.name || `#${m.appid}`),time);
+  const source = m.extras?.['rotify::sender'];
+  const sender = typeof source?.username === 'string' ? source : null;
+  const name = app?.name || `#${m.appid}`;
+  content.append(node('strong','',sender?.username || name));
+  if (sender) content.append(node('span','hookBadge','Webhook'),node('span','state',`#${name}`));
+  content.append(time);
   if (m.trashedAt) content.append(node('span','state',`Deleted ${new Date(m.trashedAt).toLocaleString()}`));
   if (m.dismissed) content.append(node('span','state','Dismissed'));
   else if (m.priority > 4) content.append(node('span','state',`Priority ${m.priority}`));
   if (m.title) content.append(node('div','subject',m.title));
-  const body = node('div','body');
-  if (m.extras?.['client::display']?.contentType === 'text/markdown') format(body,m.message);
-  else body.textContent = m.message;
-  content.append(body);
-  extras(content,m);
+  if (!m.extras?.['rotify::fallback']) {
+    const body = node('div','body');
+    if (m.extras?.['client::display']?.contentType === 'text/markdown') format(body,m.message,!!sender || !!m.extras['rotify::embeds']);
+    else body.textContent = m.message;
+    content.append(body);
+  }
+  extras(content,m,previewFiles);
+  article.append(sender ? hookAvatar(sender.username,sender.avatar_url) : avatar(app),content);
+  if (previewFiles) return article;
   const buttons = m.extras?.['client::action']?.buttons;
   if (!m.trashedAt && Array.isArray(buttons)) {
     const actions = node('div','buttons');
@@ -478,7 +481,7 @@ function render(m) {
     else action('check','Dismiss and keep in history',`/api/messages/${m.id}/dismiss`);
     action('bin','Move to Trash',`/message/${m.id}`,'DELETE').classList.add('moveToTrash');
   }
-  article.append(avatar(app),content,controls);
+  article.append(controls);
   return article;
 }
 function append(m,existing) {
@@ -494,7 +497,7 @@ function append(m,existing) {
 let readTimer;
 function markRead() {
   const app = current();
-  if (!account || !app || !latest || destination !== null || $('search').value || document.hidden || !$('channelPage').hidden || $('preferencesPage').open || !bottom() || latest <= app.lastRead) return;
+  if (!account || !app || !latest || destination !== null || $('search').value || document.hidden || !$('channelPage').hidden || !$('editor').hidden || $('preferencesPage').open || !bottom() || latest <= app.lastRead) return;
   clearTimeout(readTimer);
   const id = latest;
   readTimer = setTimeout(() => api(`/api/channels/${app.id}/read`, 'POST', {id}).catch(report), 120);
@@ -582,7 +585,7 @@ async function load(older = false, keepPosition = false) {
       const response = pending.responses.get(m.id);
       if (response) m.extras['rotify::response'] = response;
       const row = shared.get(m.id);
-      const reuse = row && row.dataset.trashed === m.trashedAt && row.dataset.dismissed === String(!!m.dismissed) && !m.extras?.['rotify::actions'];
+      const reuse = row && row.dataset.trashed === m.trashedAt && row.dataset.dismissed === String(!!m.dismissed) && !m.extras?.['rotify::actions'] && !m.extras?.['rotify::sender'];
       append(m,reuse ? row : null);
     }
   } else {
@@ -624,6 +627,13 @@ function previews() {
   const box = $('previews');
   for (const img of box.querySelectorAll('img')) URL.revokeObjectURL(img.src);
   box.replaceChildren();
+  const embeds = options.extras?.['rotify::embeds'];
+  if (embeds?.length) {
+    const edit = node('button','ellipsis',`${embeds.length} embed${embeds.length===1?'':'s'}`);
+    edit.type = 'button';
+    edit.onclick = () => $('embed').click();
+    box.append(edit);
+  }
   for (const [index,file] of files.entries()) {
     const img = node('img');
     img.alt = file.name;
@@ -668,7 +678,7 @@ document.ondragover = e => { if (e.dataTransfer.types.includes('Files')) e.preve
 document.ondrop = e => {
   if (!e.dataTransfer.files.length) return;
   e.preventDefault();
-  if ($('channelPage').hidden && !document.querySelector('dialog[open]')) attach(e.dataTransfer.files);
+  if ($('channelPage').hidden && $('editor').hidden && !document.querySelector('dialog[open]')) attach(e.dataTransfer.files);
 };
 function pair(id,data = {}) {
   const holder = $(id), field = id === 'fields';
@@ -711,10 +721,10 @@ $('rich').onclick = async () => {
     $('options').showModal();
   } catch (e) {report(e);}
 };
-$('resetOptions').onclick = () => { options = {}; previews(); $('options').close(); };
+$('resetOptions').onclick = () => { options = options.extras ? {extras:options.extras} : {}; previews(); $('options').close(); };
 $('customize').onsubmit = e => {
   e.preventDefault();
-  const data = {};
+  const data = options.extras ? {extras:options.extras} : {};
   if ($('subject').value.trim()) data.title = $('subject').value.trim();
   if ($('priority').value) data.priority = $('priority').valueAsNumber;
   for (const id of ['fields','buttons']) {
@@ -750,7 +760,7 @@ $('composer').onsubmit = async e => {
   e.preventDefault();
   const id = selected, message = text.value.trim();
   if (!current() || text.readOnly) return;
-  if (!message && !files.length) return notify('Write a message or attach an image.');
+  if (!message && !files.length && !options.extras) return notify('Write a message or attach an image.');
   text.readOnly = true;
   try {
     let payload = {appid:id,message,markdown:true,...options};
@@ -761,6 +771,7 @@ $('composer').onsubmit = async e => {
       payload = form;
     }
     const m = await api('/message','POST',payload);
+    closeEditor();
     drafts.delete(id);
     if (id !== selected) return;
     text.value = '';
@@ -776,6 +787,46 @@ $('composer').onsubmit = async e => {
   } catch (e) { report(e); }
   finally { text.readOnly = false; }
 };
+
+let disposeEditor;
+async function openEditor(push=true) {
+  const app = current();
+  if (!app || text.readOnly || !$('editor').hidden) return;
+  const {editor} = await import('/editor.js');
+  if (app.id !== selected || destination !== null || !account || !$('editor').hidden || !$('channelPage').hidden) return;
+  if (push) history.pushState({from:selected},'',`#embed/${selected}`);
+  clearTimeout(readTimer);
+  $('sidebar').inert = $('workspace').inert = true;
+  $('editor').hidden = false;
+  document.title = 'Embed editor · Rotify';
+  disposeEditor = editor({
+    app, node, copy, render, message:text.value, files, options,
+    apply(message,embeds,images,send) {
+      if (text.readOnly || app.id !== selected) return;
+      if (embeds.length) options.extras = {'rotify::embeds':embeds};
+      else delete options.extras;
+      files = images;
+      text.value = message;
+      previews();
+      resize();
+      if (send) $('composer').requestSubmit();
+      else closeEditor();
+    }
+  });
+}
+function closeEditor() {
+  if ($('editor').hidden) return;
+  disposeEditor?.();
+  disposeEditor = null;
+  $('editor').hidden = true;
+  $('sidebar').inert = $('workspace').inert = false;
+  if (location.hash.startsWith('#embed/')) history.replaceState(null,'','#'+selected);
+  document.title = `${$('title').textContent} · Rotify`;
+  $('embed').focus();
+  markRead();
+}
+$('embed').onclick = () => openEditor().catch(report);
+$('backEditor').onclick = closeEditor;
 
 let editing, editGroup;
 function groupDialog(group) {
@@ -848,6 +899,8 @@ function closeChannel() {
   markRead();
 }
 function route() {
+  if (location.hash === `#embed/${selected}` && current()) return void openEditor(false).catch(report);
+  closeEditor();
   const match = /^#settings\/(new|\d+)$/.exec(location.hash);
   if (match) {
     const app = channel(Number(match[1]));
@@ -1054,6 +1107,7 @@ function panel(id) {
     b.setAttribute('aria-current',b.dataset.panel === id ? 'page' : 'false');
   }
   if (id === 'devicesPage') clients().catch(report);
+  if (id === 'hooksPage') hooks().catch(report);
 }
 for (const b of document.querySelectorAll('[data-panel]')) b.onclick = () => panel(b.dataset.panel);
 $('preferences').onclick = () => {
@@ -1064,6 +1118,8 @@ $('preferences').onclick = () => {
   $('preferencesPage').showModal();
 };
 $('preferencesPage').onclose = () => {
+  $('hookList').replaceChildren();
+  $('hookForm').hidden = true;
   $('changePassword').reset();
   $('pairPhone').reset();
   $('pairing').open = false;
@@ -1072,6 +1128,85 @@ $('preferencesPage').onclose = () => {
   $('tokens').replaceChildren();
   markRead();
 };
+
+const hooksPath = '/api/incoming-webhooks';
+function hookAvatar(name,url) {
+  const el = node('span','avatar');
+  picture(el,name,webURL(url));
+  const img = el.querySelector('img');
+  if (img) {
+    img.loading = 'lazy';
+    img.onerror = () => picture(el,name,'');
+  }
+  return el;
+}
+function editHook(hook) {
+  const editor = $('hookForm');
+  editor.dataset.id = hook?.id || '';
+  editor.hidden = false;
+  $('hookHeading').textContent = hook ? 'Edit webhook' : 'New webhook';
+  editor.elements.name.value = hook?.name || '';
+  editor.elements.avatar_url.value = hook?.avatar_url || '';
+  editor.elements.appid.replaceChildren(...channels.map(c => new Option('#'+c.name,c.id)));
+  editor.elements.appid.value = hook?.appid || current()?.id || channels[0]?.id || '';
+  editor.elements.name.focus();
+}
+$('newHook').onclick = () => editHook();
+$('cancelHook').onclick = () => { $('hookForm').hidden = true; $('newHook').focus(); };
+$('hookForm').onsubmit = async e => {
+  e.preventDefault();
+  const form = e.currentTarget, id = form.dataset.id;
+  const values = Object.fromEntries(new FormData(form));
+  values.appid = Number(values.appid);
+  $('saveHook').disabled = true;
+  try {
+    await api(hooksPath+(id ? `/${id}` : ''),id?'PUT':'POST',values);
+    form.hidden = true;
+    await hooks();
+    settingsStatus('Webhook saved.');
+  } catch (e) {report(e);}
+  finally { $('saveHook').disabled = false; }
+};
+async function hooks() {
+  const hooks = await api(hooksPath);
+  const list = $('hookList');
+  list.replaceChildren();
+  $('newHook').disabled = !channels.length;
+  if (!hooks.length) list.append(node('p','',channels.length ? 'No incoming webhooks yet.' : 'Create a channel to receive webhooks.'));
+  for (const h of hooks) {
+    const item = node('div','hookItem'), path = `${hooksPath}/${h.id}`;
+    const identity = node('div','hookName');
+    identity.append(node('strong','',h.name),node('small','',`#${channel(h.appid)?.name || h.appid}`));
+    const controls = node('div','hookTools');
+    function action(label,run) {
+      const b = node('button','',label);
+      b.setAttribute('aria-label',`${label} · ${h.name}`);
+      b.onclick = async () => {
+        b.disabled = true;
+        try {await run(b);} catch (e) {report(e);}
+        finally {b.disabled = false;}
+      };
+      controls.append(b);
+      return b;
+    }
+    action('Copy URL',async b => copy(new URL((await api(path+'/url')).url,location.origin).href,b));
+    action('Edit',() => editHook(h));
+    action('Reset URL',async () => {
+      if (!await confirmAction('Reset webhook URL?',`The old URL for ${h.name} will immediately stop working.`,'Reset URL')) return;
+      await api(path+'/rotate','POST');
+      settingsStatus('URL reset. Copy the new URL to your sender.');
+    });
+    action('Delete',async () => {
+      if (!await confirmAction('Delete webhook?',`Stop deliveries from ${h.name}. Its existing messages will stay in history.`,'Delete')) return;
+      await api(path,'DELETE');
+      if ($('hookForm').dataset.id === h.id) $('hookForm').hidden = true;
+      await hooks();
+      settingsStatus('Webhook deleted.');
+    }).className = 'danger';
+    item.append(hookAvatar(h.name,h.avatar_url),identity,controls);
+    list.append(item);
+  }
+}
 $('displayName').oninput = () => {
   const name = $('displayName').value.trim() || account.name;
   $('previewName').textContent = name;
@@ -1231,7 +1366,7 @@ function connect() {
     if (document.hidden && channel(m.appid)) {
       try {
         if (alertsEnabled()) {
-          const popup = new Notification(m.title || channel(m.appid).name,{body:m.message,tag:`rotify-${m.id}`});
+          const popup = new Notification(m.title || m.extras?.['rotify::sender']?.username || channel(m.appid).name,{body:m.message,tag:`rotify-${m.id}`});
           popup.onclick = () => {window.focus(); closeChannel(); choose(m.appid); popup.close();};
         }
       } catch { /* Some mobile browsers only support push via a service worker. */ }

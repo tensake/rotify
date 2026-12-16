@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from urllib.parse import urlencode
 
 ROOT = Path(__file__).resolve().parents[1]
+BINARY = Path(os.environ.get("ROTIFY_TEST_BIN", ROOT / "target/release/rotify")).resolve()
 
 
 @contextmanager
@@ -19,7 +20,7 @@ def server(folder, login=True, **config):
     if login and "ROTIFY_PUBLIC_URL" in config:
         config.setdefault("ROTIFY_ADMIN_PASSWORD", "smoke test password")
     proc = subprocess.Popen(
-        [ROOT / "target/release/rotify"], cwd=folder, stdout=subprocess.PIPE,
+        [BINARY], cwd=folder, stdout=subprocess.PIPE,
         env=dict(env, ROTIFY_BIND="127.0.0.1:0", ROTIFY_DB="smoke.db", **config), text=True
     )
     try:

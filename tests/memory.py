@@ -3,7 +3,7 @@ from pathlib import Path
 from statistics import median
 import tempfile
 from rich import png, receiver, upload
-from smoke import ROOT, receive, server, websocket
+from smoke import BINARY, receive, server, websocket
 
 
 def sample(pid):
@@ -24,7 +24,7 @@ def run(folder, hooks):
             call("POST","/auth/local/login",{"username":"admin","password":"smoke test password"})
             call.cookie = call.set_cookie.split(";")[0]
         data = {"idle": sample(call.pid)}
-        for url in ("/", "/ui.js", "/ui.css", "/markdown.mjs", "/api/channels"):
+        for url in ("/", "/ui.js", "/ui.css", "/markdown.mjs", "/embeds.js", "/api/channels"):
             call("GET", url)
         sockets = [websocket(host,call.cookie) for _ in range(10)]
         for i in range(1000):
@@ -44,11 +44,20 @@ def run(folder, hooks):
         data["+ 10 images & hooks"] = sample(call.pid)
         for s in sockets:
             s.close()
+        hook = call("POST", "/api/incoming-webhooks", {"name":"Monitor","appid":1})
+        url = call("GET", f"/api/incoming-webhooks/{hook['id']}/url")["url"]
+        call("GET", "/editor.js")
+        body = {"embeds":[{"title":"Backup", "description":"x"*4000,
+                           "fields":[{"name":"Status","value":"Complete","inline":True}]}]}
+        for i in range(100):
+            call("POST", url, body, status=204)
+        call("GET", "/api/history?appid=1&limit=100")
+        data["+ 100 Discord embeds, sockets closed"] = sample(call.pid)
         return data
 
 
 if __name__ == "__main__":
-    print("Binary bytes:", (ROOT / "target/release/rotify").stat().st_size)
+    print("Binary bytes:", BINARY.stat().st_size)
     runs = []
     with receiver() as (hooks, events):
         for _ in range(3):

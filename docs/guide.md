@@ -1,7 +1,7 @@
 # Rotify guide
 
 [Overview](../README.md) · [Setup](#run) · [Deployment](#accounts-and-deployment) ·
-[Messages](#rich-messages) · [Webhooks](#decisions-and-webhooks) ·
+[Messages](#rich-messages) · [Discord](#incoming-discord-webhooks) · [Callbacks](#decisions-and-webhooks) ·
 [Listeners](#listen-to-one-channel) · [iPhone](#gotify-clients-and-iphone) ·
 [API](#protocol-scope) · [Tests](#resources-and-checks)
 
@@ -25,6 +25,24 @@ into the executable. Rebuild after changing `web/`; no Node.js runtime is needed
 
 `ROTIFY_BIND` changes the listen address and `ROTIFY_DB` changes the database
 file. Keep this file private: it contains messages and integration keys.
+
+### Compact Linux build
+
+Use the static musl executable for lower idle RSS. It includes SQLite and the
+web UI. To build on Linux, install stable Rust with rustup, Bash and Zig 0.14.1
+(`zig` on PATH). The same commands work for cross-compiling:
+
+```sh
+arch=x86_64  # use aarch64 for 64-bit Raspberry Pi OS
+rustup target add "$arch-unknown-linux-musl"
+scripts/compact.sh "$arch"
+export ROTIFY_TEST_BIN="$PWD/target/$arch-unknown-linux-musl/release/rotify"
+```
+
+Run `"$ROTIFY_TEST_BIN"` on a matching host, or copy the executable to the
+target computer. All test scripts accept `ROTIFY_TEST_BIN`. Native builds can
+also use `cargo build --release --locked --features bundled` for bundled SQLite
+without switching libc.
 
 ## Accounts and deployment
 
@@ -52,7 +70,7 @@ to schema 4 signs out existing browser sessions to invalidate older cookies.
 Gotify devices remain paired.
 
 Send API credentials using `X-Gotify-Key` or `Authorization: Bearer …` over
-HTTPS. Rotify disables URL credentials by default. For legacy clients that
+HTTPS. Rotify disables Gotify URL credentials by default. For legacy clients that
 require them, `ROTIFY_ALLOW_URL_TOKENS=1` re-enables query tokens and Assistant
 token paths server-wide. Keep credentials, paths and query strings out of
 proxy logs even when URL authentication is disabled. Proxies can log a
@@ -66,10 +84,12 @@ request before Rotify rejects it. Rotate any keys previously exposed in logs.
 - **Devices** lists browser sessions, allows remote sign-out, and creates,
   copies and revokes Gotify client tokens. Tokens created in the UI do not
   expire automatically. API clients can set `expiresAfterInactivitySeconds`.
-  Device and user management require Basic auth or a browser password check
+  Device, webhook and user management require Basic auth or a browser password check
   within the last 15 minutes. The browser prompts again after that window.
   Client tokens cannot manage devices, create applications, change passwords,
   retrieve integration keys or rotate them.
+- **Webhooks** shows every [incoming webhook](#incoming-discord-webhooks),
+  with its name, avatar and channel. Webhooks are shared across the workspace.
 - **Security** changes your password and revokes other sessions and client
   tokens. The browser that changed the password stays signed in. Open
   connections using the previous password disconnect, including Basic auth.
@@ -85,9 +105,10 @@ request before Rotify rejects it. Rotate any keys previously exposed in logs.
   The workspace is shared: all members can see and manage channels, application
   tokens, messages, dismissals and decisions. This is not tenant isolation.
   Only administrators can manage users. **Deleting an account rotates
-  every application and listener token**, because all members could copy
-  them. Existing listeners disconnect. Update senders and listeners with
-  replacement keys from Channel settings after deleting a member.
+  every application token, listener token and incoming webhook URL** because
+  all members could copy them. Existing listeners disconnect. Update senders
+  and listeners with replacement keys from Channel settings and URLs from
+  User settings → Webhooks.
 - The page connects on sign-in or load, verifies the socket on resume, and
   reconnects with backoff after outages. On reconnect, it fetches persisted
   history after subscribing. Losing connectivity does not clear the cookie.
@@ -163,6 +184,74 @@ for the first image. Fetching that URL still requires credentials; some native
 clients cannot send them. Dismissing a message retains its images. Deleting its
 channel removes them. Uploads use temporary disk space and incremental SQLite
 blob I/O, so a large attachment need not fit in the process heap.
+
+### Incoming Discord webhooks
+
+Open **User settings → Webhooks → New webhook**, enter a name, choose a channel
+and optionally add an HTTP(S) avatar URL. Save and click **Copy URL**. Paste it
+into a sender that accepts a custom Discord webhook URL. Each channel can have
+multiple webhooks. The URL contains a secret; exclude it from proxy access logs.
+The webhook path authenticates only this integration and does not require
+`ROTIFY_ALLOW_URL_TOKENS`. Gotify query tokens remain disabled by default.
+**Reset URL** revokes it immediately. Deleting the webhook keeps its messages.
+
+```sh
+read -rsp 'Webhook URL: ' HOOK
+curl -fsS "$HOOK?wait=true" -H 'Content-Type: application/json' -d '{
+  "username":"Backup robot",
+  "content":"Daily snapshot ready.",
+  "embeds":[{
+    "title":"Nightly backup", "url":"https://example.org/report",
+    "description":"**All volumes** saved.", "color":5763719,
+    "fields":[{"name":"Size","value":"1.8 GB","inline":true},
+              {"name":"Duration","value":"43 s","inline":true}],
+    "footer":{"text":"storage-01"}, "timestamp":"2026-12-16T03:00:00Z"
+  }]
+}'
+
+# A local image inside the card
+curl -fsS "$HOOK" -F 'files[0]=@chart.png' \
+  -F 'payload_json={"embeds":[{"image":{"url":"attachment://chart.png"}}]}'
+
+# The same embed format via Gotify, with automatic notification preview text
+curl -fsS http://127.0.0.1:8585/message -H 'X-Gotify-Key: APPLICATION_TOKEN' \
+  -H 'Content-Type: application/json' \
+  -d '{"extras":{"rotify::embeds":[{"title":"Nightly backup","color":5763719}]}}'
+```
+
+In a channel, click the **Embed editor** button next to the message box.
+The editor previews cards with the same renderer as the inbox. Expand **Author**,
+**Fields**, **Images** or **Footer and time** for more options. Use the arrows to
+reorder cards and fields. For local images, select a file and enter the displayed
+`attachment://filename` in an image or icon input. **Apply** returns the draft to
+the composer, **Send** publishes to the open channel and **Copy JSON** exports the
+Discord payload. Send any files separately as `files[0]`, `files[1]`, etc.
+
+- `GET /api/webhooks/{id}/{token}` returns the webhook details. `POST` to that
+  URL returns `204`, or a message object with `?wait=true`. `/api/v9/webhooks`
+  and `/api/v10/webhooks` prefixes also work. `username` and `avatar_url`
+  override the sender for one post. The configured channel determines priority.
+- Append `/messages/{message_id}` for `GET`, `PATCH` or `DELETE`. Each URL can
+  access only its own messages in its current channel. Omitted fields on PATCH
+  are preserved. Send `embeds: []` to clear cards. If you supply `attachments`,
+  include retained file IDs and the indexes of all new uploads. Delete moves
+  the message to Trash. Edits and restorations do not issue new notifications.
+- Use up to 2,000 characters of webhook content, 10 cards, 25 fields per card
+  and 6,000 characters of combined embed text. Use PNG, JPEG, GIF or WebP
+  (10 webhook files, four via Gotify or the editor, 8 MiB total). Stored file
+  URLs are relative and require normal Rotify read credentials.
+- Linked titles, author names and icons, fields, thumbnails, large images,
+  footer icons, colors and timestamps are supported. Webhook content and
+  embed descriptions support Markdown, `__underline__`, `||spoilers||` and
+  timestamps like `<t:1700000000:R>`. Remote images load in the browser.
+  Embed-only sends include a text preview for clients that ignore cards.
+- Manage hooks using a browser session or Basic auth: `GET` or `POST`
+  `/api/incoming-webhooks`, `PUT` or `DELETE` `/api/incoming-webhooks/{id}`,
+  `GET …/{id}/url` and `POST …/{id}/rotate`. Create and update bodies use
+  `{"name":"Monitor","appid":1,"avatar_url":""}`.
+
+This is a subset of Discord's incoming webhook API. Guilds, threads, polls,
+roles and bot interactions are outside its scope. No Discord account is needed.
 
 ### Decisions and webhooks
 
@@ -338,6 +427,7 @@ python3 tests/auth.py
 python3 tests/security.py
 python3 tests/listeners.py
 python3 tests/rich.py
+python3 tests/discord.py
 python3 tests/igotify.py # local mock relay, requires Python cryptography
 python3 tests/memory.py  # Linux /proc, three fresh databases
 ```
@@ -355,14 +445,34 @@ The smoke test uses a temporary database and loopback port, exercises the
 published routes, checks actual WebSocket payloads and restarts the server
 to check history persistence. `rich.py` tests image transfer and deletion,
 decision persistence, event isolation and failed callback retries with a local
-HTTP receiver. `memory.py` measures only the server process, not the browser,
-receiver, system disk cache, or test driver.
+HTTP receiver. `discord.py` checks sender isolation, editing, attachment
+replacement, shared history, revocation and embed limits. `memory.py` measures
+only the server process, not the browser, receiver, system disk cache, or test driver.
 
 ### Measured footprint
 
 Linux x86-64, release build, medians of three runs in MiB. These aren't
 Raspberry Pi measurements. The 0.6.0 executable is 3.45 MiB. Versions 0.3 onward
 include setup and two subsequent sign-ins before the first idle sample.
+
+The compact build statically links musl and SQLite. On Linux, Rotify asks
+the kernel to disable transparent huge pages for this process so a mostly
+unused worker stack doesn't occupy an entire 2 MiB page. The password
+hash still uses Argon2id's 19 MiB workspace. RSS counts all resident code
+pages, even pages shared with other programs. Compare PSS too on machines
+already using glibc and SQLite.
+
+| 0.7.0 workload | Compact RSS | Compact PSS | Anonymous |
+| --- | ---: | ---: | ---: |
+| Idle after setup and two logins | 4.13 | 4.12 | 0.82 |
+| Load UI, 1,000 messages, 10 open WebSockets | 4.37 | 4.36 | 0.93 |
+| Add 10 PNG uploads, downloads and outbound callbacks | 4.41 | 4.40 | 0.97 |
+| Close sockets, load editor, send 100 large embeds and fetch history | 4.33 | 4.32 | 0.89 |
+
+The static x86-64 executable was 4.91 MiB on disk. Peak RSS during password
+hashing was 22.94 MiB. On the same machine, the standard 0.7.0 system build
+measured 6.90 MiB RSS and 3.43 MiB PSS at idle; the unchanged 0.6.0 build
+measured 6.56 MiB RSS and 2.88 MiB PSS. Historical runs follow.
 
 | Cumulative workload | 0.1 RSS | 0.2 RSS | 0.3 RSS | 0.4 RSS | 0.5 RSS | 0.6 RSS |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |

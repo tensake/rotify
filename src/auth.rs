@@ -519,6 +519,8 @@ pub async fn guard(State(db): State<Db>, mut req: Request, next: Next) -> Result
         path,
         "/" | "/ui.css"
             | "/ui.js"
+            | "/embeds.js"
+            | "/editor.js"
             | "/markdown.mjs"
             | "/health"
             | "/version"
@@ -532,10 +534,11 @@ pub async fn guard(State(db): State<Db>, mut req: Request, next: Next) -> Result
     let (who, renew) = identify(&db, req.headers(), req.uri(), req.method()).await?;
     let users = path == "/user" || path.starts_with("/user/");
     let clients = path == "/client" || path.starts_with("/client/");
+    let webhooks = path == "/api/incoming-webhooks" || path.starts_with("/api/incoming-webhooks/");
     if users && !who.admin {
         return Err(FORBIDDEN);
     }
-    if users || clients {
+    if users || clients || webhooks {
         if !who.interactive() {
             return Err(FORBIDDEN);
         }

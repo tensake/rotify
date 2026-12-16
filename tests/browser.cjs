@@ -22,7 +22,7 @@ async function start() {
   const env = {...process.env, ROTIFY_BIND:base ? new URL(base).host : '127.0.0.1:0', ROTIFY_DB:'test.db'};
   for (const key of ['ROTIFY_ADMIN_PASSWORD','ROTIFY_PUBLIC_URL']) delete env[key];
   env.ROTIFY_WEBHOOKS = JSON.stringify({build:`http://127.0.0.1:${hook.address().port}/response`});
-  server = spawn(path.resolve(__dirname,'../target/release/rotify'),[],{
+  server = spawn(path.resolve(process.env.ROTIFY_TEST_BIN || path.join(__dirname,'../target/release/rotify')),[],{
     cwd:folder,env,stdio:['ignore','pipe','inherit']
   });
   const [line] = await once(server.stdout,'data');
@@ -324,6 +324,71 @@ async function test() {
   await page.click('#all');
   await page.waitForSelector('article:has-text("after resume")');
   await page.click('#preferences');
+  await page.click('[data-panel=hooksPage]');
+  await page.click('#newHook');
+  await page.fill('#hookForm [name=name]','Backup robot');
+  await page.selectOption('#hookForm [name=appid]',String(app.id));
+  await page.click('#saveHook');
+  await page.waitForSelector('.hookItem:has-text("Backup robot")');
+  await page.evaluate(() => Object.defineProperty(navigator,'clipboard',{value:{writeText:t=>window.copied=t}}));
+  await page.click('.hookItem button:has-text("Copy URL")');
+  await page.waitForFunction(()=>window.copied);
+  const url = await page.evaluate(()=>window.copied);
+  assert(url.startsWith(base+'/api/webhooks/'));
+  await page.click('.hookItem button:has-text("Edit")');
+  await page.fill('#hookName','Backup monitor');
+  await page.fill('#hookAvatar',base+'/api/profile/avatar');
+  await page.click('#saveHook');
+  await page.waitForSelector('.hookItem:has-text("Backup monitor") img');
+  assert.equal(await page.textContent('.hookName small'),'#general');
+  await page.keyboard.press('Escape');
+  const posted = await fetch(url+'?wait=true',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({embeds:[{title:'Webhook report',description:'__Underlined__ ||secret|| <t:1700000000:R> `<b>`',color:0}]})});
+  assert(posted.ok);
+  const endpoint = url+'/messages/'+(await posted.json()).id;
+  await page.waitForSelector('#messages .embedCard:has-text("Webhook report")');
+  await page.waitForSelector('article:has-text("Backup monitor") .hookBadge');
+  assert.equal(await page.locator('.embedCard u').textContent(),'Underlined');
+  await page.click('.embedCard .spoiler');
+  await page.waitForSelector('.embedCard:has-text("secret")');
+  assert.equal(await page.locator('.embedCard time').count(),1);
+  await fetch(endpoint,{method:'PATCH',headers:{'Content-Type':'application/json'},body:'{"content":"Updated report"}'});
+  await page.waitForSelector('article:has-text("Updated report")');
+  assert.equal((await fetch(endpoint,{method:'DELETE'})).status,204);
+  await page.waitForSelector('article:has-text("Updated report")',{state:'detached'});
+  await page.click('.channelName:has-text("general")');
+  await page.click('#embed');
+  await page.click('#sendEmbed');
+  await page.waitForSelector('#editorError:has-text("empty embed")');
+  await page.fill('#embedList [name=title]','Daily backup');
+  await page.fill('#embedList [name=description]','**Complete** · all volumes saved.');
+  await page.click('#embedList summary:has-text("Fields")');
+  await page.click('#embedList button:has-text("Add field")');
+  await page.fill('.embedField [name=name]','Size');
+  await page.fill('.embedField [name=value]','1.2 GB');
+  await page.check('.embedField [name=inline]');
+  await page.waitForSelector('#embedPreview .inline:has-text("1.2 GB")');
+  await page.setInputFiles('#embedFiles',{name:'photo.png',mimeType:'image/png',buffer:image});
+  await page.click('#embedList summary:has-text("Images")');
+  await page.fill('#embedList [name="image.url"]','attachment://photo.png');
+  await page.waitForSelector('#embedPreview .embedImage img');
+  await page.click('#addEmbed');
+  await page.locator('#embedList [name=title]').last().fill('Next backup');
+  await page.locator('[aria-label="Move embed up"]').last().click();
+  assert.equal(await page.locator('#embedPreview .embedTitle').first().textContent(),'Next backup');
+  await page.locator('#embedList button:has-text("Remove embed")').first().click();
+  await page.click('#copyPayload');
+  assert.equal(JSON.parse(await page.evaluate(()=>window.copied)).embeds[0].fields[0].inline,true);
+  await page.setViewportSize({width:375,height:690});
+  assert(await page.locator('.studio').evaluate(el=>el.scrollWidth<=el.clientWidth));
+  await page.click('#applyEmbed');
+  await page.click('#previews button:has-text("1 embed")');
+  await page.click('#sendEmbed');
+  await page.waitForSelector('#messages article:has-text("Daily backup") .embedImage img');
+  await page.waitForFunction(()=>document.querySelector('#messages .embedImage img')?.naturalWidth>0);
+  assert.equal(await page.locator('article:has-text("Daily backup") .gallery').count(),0);
+  await page.setViewportSize({width:1280,height:820});
+  await page.click('#preferences');
   await page.click('#logout');
   await page.waitForSelector('#authTitle:has-text("Welcome back")');
   await page.fill('#username','tester');
@@ -331,7 +396,7 @@ async function test() {
   await page.click('#signIn');
   await connected();
   assert.deepEqual(errors,[]);
-  console.log('Transitions, channels, tokens, webhook buttons, Trash, profile, restart, offline resume and sign-in checks passed.');
+  console.log('Channels, webhooks, embed editor, Trash, profile, restart, offline resume and sign-in checks passed.');
 }
 
 test().finally(async () => {

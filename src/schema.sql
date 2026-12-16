@@ -50,6 +50,20 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 CREATE INDEX IF NOT EXISTS timeline ON messages(appid,id);
 CREATE INDEX IF NOT EXISTS inbox ON messages(appid,id) WHERE dismissed=0;
+CREATE TABLE IF NOT EXISTS incoming_hooks (
+    id INTEGER PRIMARY KEY,
+    appid INTEGER NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    avatar TEXT NOT NULL,
+    token TEXT NOT NULL DEFAULT (lower(hex(randomblob(34))))
+);
+-- Ownership must never be inferred from client-supplied Gotify extras.
+CREATE TABLE IF NOT EXISTS hook_messages (
+    message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+    hook INTEGER NOT NULL REFERENCES incoming_hooks(id) ON DELETE CASCADE,
+    edited TEXT
+);
+CREATE INDEX IF NOT EXISTS hook_owner ON hook_messages(hook);
 CREATE TABLE IF NOT EXISTS attachments (
     key TEXT PRIMARY KEY,
     message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,

@@ -6,7 +6,7 @@ import sqlite3
 import subprocess
 import tempfile
 
-from smoke import ROOT, server, websocket, receive
+from smoke import BINARY, server, websocket, receive
 
 ADMIN = {"username": "admin", "password": "smoke test password"}
 PUBLIC = "https://notify.example"
@@ -18,7 +18,7 @@ def basic(name, password):
 
 def startup(folder):
     env = {k:v for k,v in os.environ.items() if not k.startswith("ROTIFY_")}
-    result = subprocess.run([ROOT/"target/release/rotify"], cwd=folder, timeout=5,
+    result = subprocess.run([BINARY], cwd=folder, timeout=5,
                             env=dict(env, ROTIFY_BIND="127.0.0.1:0", ROTIFY_PUBLIC_URL=PUBLIC),
                             capture_output=True, text=True)
     assert result.returncode != 0 and "ROTIFY_ADMIN_PASSWORD" in result.stderr
@@ -60,6 +60,7 @@ def client_permissions(folder):
         with sqlite3.connect(Path(folder)/"smoke.db") as db:
             db.execute("UPDATE clients SET elevated=0")
         call("GET", "/client", status=403)
+        call("GET", "/api/incoming-webhooks", status=403)
         call("POST", "/client", {"name":"Receiver 2"}, 403)
         call("GET", "/user", status=403)
         call("POST", "/auth/reauth", {"password":"wrong"}, 400)
@@ -90,10 +91,15 @@ def revoke(folder):
         for channel in call("GET", "/api/channels"):
             call("PUT", f"/api/channels/{channel['id']}/listener")
         before = call("GET", "/api/channels", Cookie=cookie)
+        hook = call("POST", "/api/incoming-webhooks", {"name":"Monitor","appid":1})
+        path = f"/api/incoming-webhooks/{hook['id']}/url"
+        url = call("GET", path, Cookie=cookie)["url"]
         with websocket(host, "", authorization="Bearer "+before[0]["listenerToken"]) as stream:
             call("DELETE", f"/user/{uid}")
             assert not stream.recv(1)
         call("GET", "/current/user", Cookie=cookie, status=401)
+        call("GET", url, status=404)
+        assert call("GET", path)["url"] != url
         after = call("GET", "/api/channels")
         assert len(before) == len(after) == 2
         for old, new in zip(before, after):

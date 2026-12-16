@@ -24,6 +24,13 @@ use tokio::sync::broadcast;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    // A mostly untouched worker stack can otherwise fault in a whole 2 MiB
+    // transparent huge page. Limit this to our process; older kernels may ignore it.
+    #[cfg(target_os = "linux")]
+    // SAFETY: PR_SET_THP_DISABLE takes an integer flag and three zero arguments.
+    unsafe {
+        libc::prctl(libc::PR_SET_THP_DISABLE, 1usize, 0usize, 0usize, 0usize);
+    }
     // glibc normally raises this threshold after a large free, keeping later
     // Argon2 allocations in worker heaps. Map large buffers separately so
     // repeated sign-ins return their 19 MiB workspace to the OS each time.
@@ -76,6 +83,24 @@ fn routes(db: Db) -> Router<Db> {
         )
         .route("/health", get(health))
         .route(
+            "/embeds.js",
+            get(async || {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("../web/embeds.js"),
+                )
+            }),
+        )
+        .route(
+            "/editor.js",
+            get(async || {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("../web/editor.js"),
+                )
+            }),
+        )
+        .route(
             "/markdown.mjs",
             get(async || {
                 (
@@ -87,6 +112,7 @@ fn routes(db: Db) -> Router<Db> {
         .route("/attachments/{key}", get(attachments::download))
         .route("/api/messages/{id}/respond", post(actions::respond))
         .route("/api/webhooks", get(actions::names))
+        .merge(messages::discord::management())
         .route("/version", get(async || Json(version())))
         .route("/gotifyinfo", get(info))
         .route("/application", get(apps).post(create_app))
@@ -162,6 +188,7 @@ fn routes(db: Db) -> Router<Db> {
         .layer(middleware::from_fn_with_state(db, auth::guard))
         // Assistant clients supply credentials in the registration body or URL.
         .merge(igotify::routes())
+        .merge(messages::discord::routes())
         .layer(middleware::from_fn(same_origin))
 }
 

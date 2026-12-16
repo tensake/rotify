@@ -48,6 +48,10 @@ with HTTPServer(("127.0.0.1", 0), Relay) as relay, tempfile.TemporaryDirectory()
         client = call("POST", "/client", {"name": "iPhone"})
         token = client["token"]
         app = call("GET", "/application")[0]
+        hook = call("POST", "/api/incoming-webhooks", {"name":"Monitor","appid":app["id"]})
+        url = call("GET", f"/api/incoming-webhooks/{hook['id']}/url")["url"]
+        assert url.startswith("https://rotify.example/api/webhooks/")
+        hook_path = url.removeprefix("https://rotify.example")
         call.cookie = ""
         for path in ("/igotify/version","/api/Version","/igotify/api/version"):
             assert call("GET", path) == call("GET", "/Version")
@@ -61,6 +65,9 @@ with HTTPServer(("127.0.0.1", 0), Relay) as relay, tempfile.TemporaryDirectory()
         call("GET", "/igotify/Device/Test/"+device, status=404, Authorization="Bearer "+token)
         call("GET", "/igotify/Device/Test",Authorization="Bearer "+device)
         assert messages.get(timeout=3)["body"] == "Test Notification"
+        sent = call("POST", hook_path+"?wait=true", {"embeds":[{"title":"Backup complete"}]})
+        assert messages.get(timeout=3)["body"] == "Backup complete"
+        call("PATCH", hook_path+"/messages/"+sent["id"], {"content":"New details"})
         Relay.fmt = ser.PublicFormat.SubjectPublicKeyInfo
         Relay.fail = True
         call("POST", "/message", {"title":"🌧" * 80, "message":"☀" * 200, "priority":10},Authorization="Bearer "+app["token"])

@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# cc-rs passes Rust's four-part target and GNU assembler flags to Clang.
+# Zig accepts a three-part target and emits a non-executable stack by default.
+set -eu
+arch=$1
+shift
+args=()
+for arg in "$@"; do
+    case "$arg" in --target=*|-Wa,--noexecstack) continue ;; esac
+    args+=("$arg")
+done
+exec zig cc -target "$arch-linux-musl" "${args[@]}"

@@ -14,6 +14,8 @@ const CHUNK: usize = 32 * 1024;
 const STORAGE_ERROR: Error = Error(StatusCode::INTERNAL_SERVER_ERROR, "Image storage failed");
 
 pub struct Upload {
+    pub name: String,
+    pub index: usize,
     file: std::fs::File,
     size: usize,
     mime: &'static str,
@@ -37,6 +39,7 @@ pub fn image_type(head: &[u8]) -> Option<(&'static str, &'static str)> {
 // Multipart fields have no trustworthy size. Spool to an anonymous temporary
 // file so a slow upload never owns the SQLite writer or an image-sized buffer.
 pub async fn receive(mut field: Field<'_>, remaining: &mut usize) -> Result<Upload> {
+    let name = field.file_name().unwrap_or_default().to_owned();
     let mut file = tokio::fs::File::from_std(tempfile::tempfile().map_err(|_| STORAGE_ERROR)?);
     let mut size = 0;
     let mut head = Vec::with_capacity(12);
@@ -55,6 +58,8 @@ pub async fn receive(mut field: Field<'_>, remaining: &mut usize) -> Result<Uplo
     let (mime, ext) = image_type(&head).ok_or(bad("Use PNG, JPEG, WebP or GIF"))?;
     file.flush().await.map_err(|_| STORAGE_ERROR)?;
     Ok(Upload {
+        name,
+        index: 0,
         file: file.into_std().await,
         size,
         mime,
@@ -63,6 +68,10 @@ pub async fn receive(mut field: Field<'_>, remaining: &mut usize) -> Result<Uplo
 }
 
 impl Upload {
+    pub fn metadata(&self) -> serde_json::Value {
+        serde_json::json!({"filename":self.name,"size":self.size,"content_type":self.mime})
+    }
+
     pub fn store(mut self, db: &Connection, message_id: i64) -> Result<String> {
         let key: String = db.query_row(
             "SELECT lower(hex(randomblob(16)))||'.'||?",

@@ -517,6 +517,10 @@ pub async fn delete_user(
             "INSERT OR REPLACE INTO listeners(appid) SELECT appid FROM listeners",
             [],
         )?;
+        tx.execute(
+            "UPDATE incoming_hooks SET token=lower(hex(randomblob(34)))",
+            [],
+        )?;
         tx.commit()?;
         let _ = events.send(Event::Recheck);
         let _ = events.send(Event::Refresh("channels"));

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.7.0 · Unreleased
+
+- Configure incoming Discord-compatible webhooks in **User settings → Webhooks**.
+  Each has its own URL, name, avatar and destination. Reset one URL or remove
+  the webhook without losing history. Deleting a user resets all webhook URLs.
+- Send rich embeds via webhook or Gotify `extras`. Use the full-page **Embed
+  editor** to preview a message, copy Discord JSON or send it to a channel.
+- Search embed text, show attached images inside cards, and update webhook
+  messages in place without a second notification.
+- Add compact static Linux builds for x86-64 and ARM64 using musl and bundled
+  SQLite. Reduce idle memory on Linux hosts with transparent huge pages.
+
+The server creates the new webhook tables on startup. See the 0.6.1 upgrade
+notes below if upgrading from 0.6.0 or earlier.
+
 ## 0.6.2
 
 - Keep the sign-in card hidden during a signed-in reload and reveal the inbox

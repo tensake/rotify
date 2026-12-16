@@ -182,7 +182,7 @@ body.starting {
   background:linear-gradient(var(--line),var(--line)) 0 61px / 100% 1px no-repeat,
     linear-gradient(to right,var(--side) var(--sidebar-width),var(--main) var(--sidebar-width));
 }
-.starting > :is(#dashboard,#channelPage) {visibility:hidden}
+.starting > :is(#dashboard,#channelPage,#editor) {visibility:hidden}
 #startupStatus {position:fixed;inset:0 0 0 var(--sidebar-width);display:grid;place-items:center;margin:0}
 #gate {min-height:100%;display:grid;place-items:center;background:radial-gradient(ellipse at top,#302e49,transparent 67%),var(--side);padding:20px}
 #login {padding:32px;width:min(100%,390px);background:var(--main);border-radius:18px;box-shadow:0 16px 64px #08091150}
@@ -273,4 +273,97 @@ body.starting {
   #composerDock {padding:10px 12px 14px}
   article {padding:10px 12px;gap:10px}
   input,textarea,.search input,:is(dialog,.settings) :is(input,select,textarea) {font-size:16px}
+}
+
+/* Incoming webhook identities and embedded cards, shared with the preview. */
+.hookBadge {margin-left:8px;padding:2px 5px;background:#55499c;color:#fff;font-size:11px;font-weight:600;border-radius:4px}
+#newHook {margin:16px 0}
+#hookForm {background:#2c2d39;border-radius:12px;padding:18px;margin-bottom:12px}
+#hookForm h3 {margin:0}
+.hookItem,.hookTools,.embedBy,.embedFoot {display:flex;align-items:center;gap:8px}
+.hookItem {gap:12px;border-bottom:1px solid var(--line);padding:15px 0;flex-wrap:wrap}
+.hookName {display:grid;flex:1;min-width:110px;overflow-wrap:anywhere}
+.hookName small,#embedCount {color:var(--muted);font-size:13px}
+.hookTools {flex-wrap:wrap;gap:4px}
+.hookTools button {padding:7px;background:var(--line);font-size:13px}
+.hookTools button:hover {background:#47475a}
+.hookTools button:first-child {color:#cec8ff}
+.embedCard {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:0 12px;
+  padding:14px 16px;max-width:540px;margin:8px 0 2px;background:var(--side);border-radius:6px;
+  border-left:4px solid #454756;overflow-wrap:anywhere;font-size:14px}
+.embedCard:has(.embedThumb) {min-width:min(320px,100%)}
+.embedMain {display:grid;gap:7px;min-width:0}
+.embedMain:empty {display:none}
+.embedTitle {font-size:16px;font-weight:650}
+.embedCard a {text-decoration:none;color:#b8b3ff}
+.embedCard a:hover {text-decoration:underline}
+.embedBy a {color:var(--ink);font-weight:600}
+.embedIcon {width:22px;height:22px;border-radius:50%;object-fit:cover}
+.embedFields {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px 16px;margin:3px 0 0}
+.embedFields>div {grid-column:1/-1;min-width:0}
+.embedFields>.inline {grid-column:span 1}
+.embedFields dt.body {font-weight:650;color:var(--ink)}
+.embedFields dd {margin:1px 0 0}
+.embedCard button:is(.embedImage,.embedThumb) {padding:0;cursor:zoom-in;justify-self:start;max-width:100%;min-width:0}
+.embedThumb {grid-column:2;grid-row:1}
+.embedThumb img {width:clamp(58px,12vw,84px);max-height:94px;object-fit:contain;border-radius:5px}
+.embedImage,.embedFoot {grid-column:1/-1}
+.embedImage:not(:first-child),.embedFoot:not(:first-child) {margin-top:10px}
+.embedImage img {display:block;max-width:100%;max-height:340px;border-radius:6px}
+.embedFoot {font-size:12px;flex-wrap:wrap;color:#cdcddc}
+.embedFoot time,.markdown time {margin:0;color:inherit;font-size:inherit}
+.markdown time,.markdown .spoiler {background:#46445b;color:inherit;padding:1px 5px;border-radius:4px}
+.markdown .spoiler {font-size:.9em}
+
+/* The full-page composer has its own scrolling surface on each side. */
+#embedForm {display:flex;flex-direction:column;height:100%}
+#editor header {background:var(--side);flex:none}
+#editorTitle {margin-right:auto;max-width:none}
+#editorTitle:focus {outline:none}
+#applyEmbed,#copyPayload,#addEmbed {background:var(--line);color:var(--ink)}
+#editor :is(#applyEmbed,#copyPayload,#addEmbed):hover {background:#47475a}
+.studio {display:grid;grid-template-columns:minmax(340px,1fr) minmax(320px,1fr);flex:1;min-height:0}
+.editorInputs,.previewColumn {min-width:0;overflow:auto;padding:clamp(18px,3vw,48px)}
+.editorInputs {background:#20212a;border-right:1px solid var(--line)}
+.editorInputs>* {max-width:650px;margin-inline:auto}
+.studio h2 {font-size:17px;overflow-wrap:anywhere}
+.editorInputs>.row:not(:first-child) {margin-top:24px}
+#editor :is(input,textarea) {font-size:16px}
+#editor textarea {resize:vertical;max-height:45vh}
+#editor textarea:focus-visible {outline:2px solid var(--accent)}
+#embedList>details,#embedPreview {background:#2b2c38;border-radius:10px;margin-top:12px}
+#embedList details {padding:12px 16px}
+#embedList details details {padding:10px 0;border-top:1px solid #414250}
+#embedList summary {cursor:pointer;font-weight:600;overflow-wrap:anywhere}
+#embedList details details summary {font-size:14px;color:#dedeea}
+#embedList .embedHeading {display:grid;grid-template-columns:67px 1fr;gap:12px}
+#editor input[type=color] {padding:4px;height:42px;cursor:pointer}
+#editor input[type=checkbox] {margin:0 6px;display:inline-block;vertical-align:middle;accent-color:var(--accent);width:16px;height:16px}
+#embedList .hookTools {justify-content:end}
+#embedList .hookTools button {min-width:34px}
+.embedField {padding:1px 12px;background:var(--main);margin:10px 0;border-radius:10px}
+.embedField label {margin-bottom:6px}
+#addEmbed {width:100%;display:block;margin-top:12px}
+#editorFiles code {overflow-wrap:anywhere}
+#editorError:not(:empty) {padding:10px 20px;color:#ffb7ba;background:#492933;text-align:center}
+#embedPreview {max-width:650px;padding:9px 0}
+#embedPreview article {padding:12px 16px}
+#embedCount.danger {color:#ff989c}
+#jumpEditor,#jumpPreview {display:none}
+@media(max-width:760px) {
+  .settingsNav {flex-wrap:wrap}
+  .studio {display:block;overflow:auto}
+  .editorInputs,.previewColumn {overflow:visible;border:none}
+  #jumpEditor,#jumpPreview {display:block;color:var(--accent)}
+  #editor header {gap:4px;padding:6px;flex-wrap:wrap;height:auto}
+  #editor header button {padding:8px;font-size:13px}
+  #editorTitle {font-size:15px}
+  #editor .previewColumn {padding-bottom:70px}
+  #editor :is(summary,button) {min-height:36px}
+  .embedCard {padding:10px;gap:0 6px}
+}
+@media(max-width:500px) {
+  .embedFields {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .embedCard:has(.embedThumb) .embedFields {display:flex;flex-direction:column}
+  .hookItem .hookTools {width:100%}
 }
