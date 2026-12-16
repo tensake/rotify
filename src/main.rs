@@ -5,6 +5,7 @@ mod db;
 mod igotify;
 mod management;
 mod messages;
+mod web_assets;
 
 use axum::{
     Extension, Json, Router,
@@ -62,13 +63,13 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
 fn routes(db: Db) -> Router<Db> {
     use management::*;
     Router::new()
-        .route("/", get(async || Html(include_str!("../web/index.html"))))
+        .route("/", get(async || Html(web_assets::INDEX)))
         .route(
             "/ui.css",
             get(async || {
                 (
                     [(header::CONTENT_TYPE, "text/css")],
-                    include_str!("../web/ui.css"),
+                    web_assets::UI_CSS,
                 )
             }),
         )
@@ -77,7 +78,7 @@ fn routes(db: Db) -> Router<Db> {
             get(async || {
                 (
                     [(header::CONTENT_TYPE, "text/javascript")],
-                    include_str!("../web/ui.js"),
+                    web_assets::UI_JS,
                 )
             }),
         )
@@ -87,7 +88,7 @@ fn routes(db: Db) -> Router<Db> {
             get(async || {
                 (
                     [(header::CONTENT_TYPE, "text/javascript")],
-                    include_str!("../web/embeds.js"),
+                    web_assets::EMBEDS_JS,
                 )
             }),
         )
@@ -96,7 +97,7 @@ fn routes(db: Db) -> Router<Db> {
             get(async || {
                 (
                     [(header::CONTENT_TYPE, "text/javascript")],
-                    include_str!("../web/editor.js"),
+                    web_assets::EDITOR_JS,
                 )
             }),
         )
@@ -105,7 +106,7 @@ fn routes(db: Db) -> Router<Db> {
             get(async || {
                 (
                     [(header::CONTENT_TYPE, "text/javascript")],
-                    include_str!("../web/vendor/markdown-it.mjs"),
+                    web_assets::MARKDOWN_JS,
                 )
             }),
         )

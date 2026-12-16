@@ -56,6 +56,9 @@ target computer. All test scripts accept `ROTIFY_TEST_BIN`. Native builds can
 also use `cargo build --release --locked --features bundled` for bundled SQLite
 without switching libc.
 
+The [experimental x86-64 desktop layout](compact-desktop-layout.md) is a
+separate opt-in; it is not the Raspberry Pi build.
+
 ## Accounts and deployment
 
 Open the local URL and enter the one-time setup code from the
