@@ -3,8 +3,8 @@
 </p>
 <h1 align="center">Rotify</h1>
 <p align="center">
-  <strong>A self-hosted inbox for your servers, scripts and automations.</strong><br>
-  Rust · SQLite · Gotify API · Discord webhooks · Private prototype
+  <strong>A self-hosted notification inbox for your servers, scripts and automations.</strong><br>
+  <a href="#footprint"><strong>About 2.5 MB of RAM at idle</strong></a> on a Raspberry Pi 5 with the profiled Linux build.
 </p>
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
@@ -13,10 +13,12 @@
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
-Send a backup report, watch a deployment or approve a release from one
-inbox. Each application gets its own channel, so you can follow everything
-live and still find last Tuesday's alert. The [profiled Linux build](#footprint)
-used **under 3 MB of idle RAM** on a Raspberry Pi 5.
+Get a ping when a backup fails, follow a deployment live or approve a release
+right from your inbox. Send alerts through the Gotify API or Discord-compatible
+webhooks. Rotify keeps them in searchable channels on your own machine.
+
+One Rust executable includes the web app, API and SQLite database engine.
+Run it alongside the services you already host.
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/inbox.png">
@@ -43,6 +45,15 @@ used **under 3 MB of idle RAM** on a Raspberry Pi 5.
 
 ## Quick start
 
+**For the lowest RAM use**, follow the [profiled Linux build instructions](docs/guide.md#compact-linux-build)
+for ARM64 or x86-64.
+
+**To run a prebuilt Linux release**, [download Rotify](https://github.com/tensake/rotify/releases/latest),
+extract the archive for your CPU and run `./rotify`. The v0.7.0 downloads
+predate the memory optimization.
+
+### Build from source with system SQLite
+
 Install [stable Rust](https://rustup.rs/), a C toolchain, `pkg-config` and
 SQLite 3.38+ with development headers. On Debian or Raspberry Pi OS, the
 system packages are `build-essential pkg-config libsqlite3-dev`.
@@ -53,6 +64,8 @@ cd rotify
 cargo build --release --locked
 ./target/release/rotify
 ```
+
+### Create your account
 
 Open **[127.0.0.1:8585](http://127.0.0.1:8585)** and create the owner account.
 Enter the one-time code from the private file named in the startup output.
@@ -95,7 +108,7 @@ On the Pi, 2.39 MiB is about 2.51 MB. Allow extra RAM for traffic and
 password hashing, which briefly peaked at 20.58 MiB on the Pi.
 [Benchmark method and previous versions →](docs/guide.md#measured-footprint)
 
-## Prototype status
+## Compatibility
 
 Rotify is an independent implementation targeting the Gotify 3.2.0 API.
 It's designed for **one shared workspace**. OIDC and plugin execution are
