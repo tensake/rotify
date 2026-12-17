@@ -66,12 +66,7 @@ fn routes(db: Db) -> Router<Db> {
         .route("/", get(async || Html(web_assets::INDEX)))
         .route(
             "/ui.css",
-            get(async || {
-                (
-                    [(header::CONTENT_TYPE, "text/css")],
-                    web_assets::UI_CSS,
-                )
-            }),
+            get(async || ([(header::CONTENT_TYPE, "text/css")], web_assets::UI_CSS)),
         )
         .route(
             "/ui.js",
