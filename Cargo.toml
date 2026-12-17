@@ -29,6 +29,9 @@ tokio = { version = "1", features = ["rt", "macros", "net", "sync", "time", "fs"
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(rotify_cold_web)"] }
+
 [profile.release]
 opt-level = "z"
 codegen-units = 1
